@@ -29,6 +29,7 @@ It sits between your microphone and the apps that listen to it. Your voice goes 
 |---|---|
 | 🧠 **AI noise removal** | Microsoft's NSNet2 model (48 kHz, full-band voice) runs on the GPU through Windows ML / DirectML. Steady noise like fans and air conditioning is its specialty. |
 | 🖱️ **Mouse-click muting** | A small rule-based gate catches short, sharp clicks and mutes them for about 10 ms before the AI sees the audio. |
+| 🏠 **Learn my environment** | A 13-second setup. It listens to your room being quiet to learn its steady noise (fan, AC, PC hum), and to you typing to tune the keyboard setting. The learned room profile is then subtracted from whatever the AI leaves behind. This tailors the result to one person's room; it does not retrain the neural network. |
 | ⌨️ **Keyboard-click muting** | A more sensitive mode of the same gate for key thuds. It mutes about 30 ms per hit, so it is off by default. |
 | 🎚️ **Noise reduction slider** | Choose how hard it cuts, from 6 dB (gentle) to 60 dB (aggressive). |
 | 🔁 **Bypass switch** | Hear the raw mic instantly to compare. |
@@ -107,6 +108,8 @@ Click **Stop** when you are done. Leave the window open while you use the virtua
 | **Mute keyboard clicks** | Off by default. Turn it on while you type. It is more sensitive and mutes longer than the mouse setting, so it can clip your voice if you talk while typing. |
 | **Bypass** | Sends the raw mic through, clicks and all, so you can compare. |
 | **Use CPU instead of GPU** | Runs the model on the processor. Only needed if the GPU path fails. Set it before you click Start. |
+| **Learn my environment** | Press **Start** first. Step 1: stay quiet for 5 seconds. Step 2: type and click like you normally do for 8 seconds, without talking. It then turns on **Use my room profile** and, if it heard at least 4 clear key presses, **Mute keyboard clicks**. If step 2 hears too few key presses, only the keyboard setting is left unchanged. |
+| **Use my room profile** | Greyed out until you have learned your environment. Turn it off to hear the difference. The profile lives in memory only, so it is gone when you close the app. |
 | **Resources** | Shows CPU %, GPU % and RAM for this app. |
 
 ## 🔒 Privacy
@@ -114,6 +117,7 @@ Click **Stop** when you are done. Leave the window open while you use the virtua
 Your audio stays on your PC. Specifically:
 
 - **No network code at run time.** No telemetry, accounts, update checks or cloud processing. With the app running and processing audio, Windows showed zero TCP connections and zero UDP endpoints owned by it.
+- **What "learn my environment" keeps:** a list of about 500 numbers (the room's average noise per frequency) and two keyboard settings, in memory only. No audio is stored, and nothing is written to disk.
 - **Audio is not saved.** It is processed in memory and handed to the virtual cable. Nothing is recorded or logged to disk, and the app writes no settings or registry keys. The only file it can write is `selftest.txt`, and only when you run `--selftest`.
 - **The only link it can open** is the VB-Cable download page, and only if you click the "No virtual cable found" message.
 - **Internet is used only to get the build ingredients:** `build.bat` and `get-models.bat` download NAudio (NuGet) and Microsoft's models (GitHub), once.
@@ -154,7 +158,7 @@ Add `cpu` to test the CPU path, or a model file name to test the other model (`-
 - Windows picks which GPU DirectML uses. On a PC with two GPUs, confirm in Task Manager that it is the one you want.
 - It adds a short delay: about 20 ms from the model, plus the cable's own buffering.
 - The output is mono, and only one input at a time is supported.
-- The mouse and keyboard click gates are rule-based detectors with fixed sensitivities, not trained models. They were tested on synthetic clicks and thuds, not on a wide range of real keyboards and mice.
+- "Learn my environment" tailors the settings to one room and one keyboard, but it is not neural-network training: the model itself is Microsoft's and is not retrained. The room profile suits steady noise (fans, hum); it does nothing for changing noise like voices or traffic. The click gates are rule-based detectors, not trained models. They were tested on synthetic clicks and thuds, not on a wide range of real keyboards and mice.
 - The release exe is unsigned, so Windows SmartScreen may warn about it. There is no installer.
 
 ## 🙏 Credits

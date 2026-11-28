@@ -83,6 +83,47 @@ static class Program
             double clickDb = 20 * Math.Log10(pkOut / pkIn), voiceDb = 20 * Math.Log10(rms(co, sr / 2 + la, sr + la) / rms(cs, sr / 2, sr));
             bool gateOk = clickDb < -20 && voiceDb > -1;
             File.AppendAllText(log, string.Format("click gate: click {0:F1} dB, voice {1:F1} dB {2}\n", clickDb, voiceDb, gateOk ? "PASS" : "FAIL"));
+            // learn mode: 8 key thuds of different strength over a quiet floor; learned settings must then catch the quietest one
+            var lg = new ClickGate(sr); lg.Learning = true; lg.On = false; var ts = new float[sr * 6]; double lpf = 0; var amps = new double[] { 0.25, 0.08, 0.15, 0.06, 0.2, 0.1, 0.12, 0.07 };
+            for (int i = 0; i < ts.Length; i++) ts[i] = (float)((rnd.NextDouble() - 0.5) * 0.004);
+            for (int k = 0; k < amps.Length; k++) for (int i = 0; i < sr * 30 / 1000; i++) { lpf = 0.6 * lpf + (rnd.NextDouble() * 2 - 1); ts[sr / 2 + k * (sr * 6 / 10) + i] += (float)(amps[k] * lpf * Math.Exp(-i / (sr * 0.012))); }
+            lg.Process((float[])ts.Clone(), ts.Length); bool learnOk; string learnMsg = lg.FinishLearning(out learnOk);
+            lg.On = true; lg.Keyboard = true; var tout = (float[])ts.Clone(); lg.Process(tout, tout.Length);
+            int quiet = sr / 2 + 3 * (sr * 6 / 10); double qIn = 0, qOut = 0;   // the 0.06 thud
+            for (int i = quiet; i < quiet + sr / 100; i++) { qIn = Math.Max(qIn, Math.Abs(ts[i])); qOut = Math.Max(qOut, Math.Abs(tout[i + la])); }
+            double learnDb = 20 * Math.Log10(qOut / qIn); bool learnPass = learnOk && learnDb < -12;
+            File.AppendAllText(log, string.Format("learn keyboard: {0} -> quietest thud {1:F1} dB {2}\n", learnMsg, learnDb, learnPass ? "PASS" : "FAIL"));
+            // learn must refuse a room with no typing (noise only)
+            var ng = new ClickGate(sr); ng.Learning = true; ng.On = false; var nz = new float[sr * 8]; for (int i = 0; i < nz.Length; i++) nz[i] = (float)((rnd.NextDouble() - 0.5) * 0.02);
+            ng.Process(nz, nz.Length); bool noiseOk; string noiseMsg = ng.FinishLearning(out noiseOk); learnPass = learnPass && !noiseOk;
+            File.AppendAllText(log, "learn with no typing: " + noiseMsg + (noiseOk ? " FAIL" : " PASS") + "\n");
+            // room profile: steady hum + hiss. Profile learned from the hum alone, then judged on hum + a voice-like tone.
+            var rd = new Denoiser(model, gpu); rd.MinGain = 0.03f;
+            Func<int, bool, float[]> roomSig = (secs, withVoice) =>
+            {
+                var a = new float[sr * secs]; var r2 = new Random(7);
+                for (int i = 0; i < a.Length; i++)
+                {
+                    double t = (double)i / sr, h2 = 0; for (int h = 1; h <= 8; h++) h2 += 0.03 / h * Math.Sin(2 * Math.PI * 120 * h * t);
+                    double v2 = 0; if (withVoice && i >= 2 * sr && i < 4 * sr) { double env2 = Math.Max(0, Math.Sin(2 * Math.PI * 3 * t)); for (int h = 1; h <= 20; h++) v2 += Math.Sin(2 * Math.PI * 150 * h * t) / h; v2 *= 0.25 * env2; }
+                    a[i] = (float)(h2 + (r2.NextDouble() - 0.5) * 0.04 + v2);
+                }
+                return a;
+            };
+            Func<float[], List<float>> run = sig =>
+            {
+                var o = new List<float>(); var b2 = new float[sr / 10]; var t2 = new float[sr];
+                for (int q = 0; q < sig.Length; q += sr / 10) { int m = Math.Min(sr / 10, sig.Length - q); Array.Copy(sig, q, b2, 0, m); rd.Push(b2, m); int gg = rd.Drain(t2); for (int i = 0; i < gg; i++) o.Add(t2[i]); }
+                return o;
+            };
+            var rsig = roomSig(6, true); int rdl = rd.Delay;
+            var o1 = run(rsig); double nb = 20 * Math.Log10(rms(o1, sr / 2 + rdl, 2 * sr + rdl) / rms(rsig, sr / 2, 2 * sr)), vb = 20 * Math.Log10(rms(o1, 2 * sr + rdl, 4 * sr + rdl) / rms(rsig, 2 * sr, 4 * sr));
+            rd.Reset(); rd.StartRoomLearning(); run(roomSig(3, false)); bool roomOk; string roomMsg = rd.FinishRoomLearning(out roomOk);
+            rd.Reset(); var o2 = run(rsig);
+            double na = 20 * Math.Log10(rms(o2, sr / 2 + rdl, 2 * sr + rdl) / rms(rsig, sr / 2, 2 * sr)), va = 20 * Math.Log10(rms(o2, 2 * sr + rdl, 4 * sr + rdl) / rms(rsig, 2 * sr, 4 * sr));
+            bool roomPass = roomOk && na <= nb + 0.5 && va >= vb - 1.5;
+            File.AppendAllText(log, string.Format("room profile: {0} hum {1:F1} -> {2:F1} dB, voice {3:F1} -> {4:F1} dB {5}", roomMsg, nb, na, vb, va, roomPass ? "PASS" : "FAIL") + Environment.NewLine);
+            learnPass = learnPass && roomPass;
             // keyboard mode: a softer, longer, lower thud on top of a voice-like tone
             var kg = new ClickGate(sr) { Keyboard = true }; var ks = new float[sr * 3]; double lp = 0;
             for (int i = 0; i < ks.Length; i++) { double t = (double)i / sr, s3 = 0; for (int h = 1; h <= 12; h++) s3 += Math.Sin(2 * Math.PI * 140 * h * t) / h; ks[i] = (float)(0.15 * s3 + (rnd.NextDouble() - 0.5) * 0.004); }
@@ -92,7 +133,7 @@ static class Program
             double keyDb = 20 * Math.Log10(kpOut / kpIn), keyVoiceDb = 20 * Math.Log10(rms(ko, sr / 2 + la, sr + la) / rms(ks, sr / 2, sr));
             bool keysOk = keyDb < -12 && keyVoiceDb > -1;
             File.AppendAllText(log, string.Format("keyboard gate: thud {0:F1} dB, voice {1:F1} dB {2}\n", keyDb, keyVoiceDb, keysOk ? "PASS" : "FAIL"));
-            return nRed < -10 && gateOk && keysOk ? 0 : 1;
+            return nRed < -10 && gateOk && keysOk && learnPass ? 0 : 1;
         }
         catch (Exception e) { File.WriteAllText(log, "ERROR: " + e); return 2; }
     }
@@ -259,7 +300,9 @@ class MainForm : Form
     Dropdown cmbIn = new Dropdown(), cmbOut = new Dropdown();
     Slider trkDb = new Slider();
     Toggle chkBypass = new Toggle(), chkCpu = new Toggle(), chkClick = new Toggle(), chkKeys = new Toggle();
-    ClickGate gate;
+    ClickGate gate; GhostButton btnLearn = new GhostButton();
+    Toggle chkRoom = new Toggle(); float[] roomSaved;           // room profile is kept in memory only, never written to disk
+    float learnSens = 6f; int learnMs = 30; int phase; string roomMsg = ""; DateTime learnUntil, holdStatusUntil;
     CutButton btn = new CutButton();
     Meter barIn = new Meter(), barOut = new Meter();
     Label lblStatus = new Label(), lblDb = new Label(), lblRes = new Label(); GhostButton lnkRes = new GhostButton();
@@ -287,7 +330,7 @@ class MainForm : Form
     public MainForm(string modelPath)
     {
         this.modelPath = modelPath;
-        Text = "OSP Noise Suppressor"; ClientSize = new Size(460, 524); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
+        Text = "OSP Noise Suppressor"; ClientSize = new Size(460, 558); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);   // the logo embedded in the exe
         BackColor = Theme.Bg; ForeColor = Theme.Text; Font = new Font("Segoe UI", 9f); DoubleBuffered = true;
         var title = new Label { Text = "OSP Noise Suppressor", Font = new Font("Segoe UI Semibold", 17f), ForeColor = Theme.Text, BackColor = Theme.Bg, AutoSize = false };
@@ -306,7 +349,9 @@ class MainForm : Form
         Cap("In", 24, 308, 34, ContentAlignment.MiddleLeft); barIn.SetBounds(64, 315, 372, 6); Controls.Add(barIn);
         Cap("Out", 24, 334, 34, ContentAlignment.MiddleLeft); barOut.SetBounds(64, 341, 372, 6); Controls.Add(barOut);
         Style(chkClick, "Mute mouse clicks", 24, 378); chkClick.Checked = true; Style(chkBypass, "Bypass (hear the raw mic)", 236, 378); Style(chkCpu, "Use CPU instead of GPU", 24, 410); Style(chkKeys, "Mute keyboard clicks", 236, 410);
-        btn.Text = "Start"; btn.SetBounds(24, 452, 412, 48); btn.Click += delegate { if (run) Stop(); else Start(); }; Controls.Add(btn);
+        Style(chkRoom, "Use my room profile", 24, 442); chkRoom.Enabled = false; chkRoom.CheckedChanged += delegate { if (den != null) den.UseRoom = chkRoom.Checked; };
+        btnLearn.Text = "Learn my environment"; btnLearn.SetBounds(236, 441, 200, 28); btnLearn.Click += delegate { StartLearning(); }; Controls.Add(btnLearn);
+        btn.Text = "Start"; btn.SetBounds(24, 486, 412, 48); btn.Click += delegate { if (run) Stop(); else Start(); }; Controls.Add(btn);
         FillDevices(); ApplyDb();
         bool cable = false;
         foreach (var o in outs) if (o.FriendlyName.IndexOf("Cable Input", StringComparison.OrdinalIgnoreCase) >= 0) cable = true;
@@ -368,7 +413,7 @@ class MainForm : Form
         if (cmbIn.SelectedIndex < 0 || cmbOut.SelectedIndex < 0) { lblStatus.Text = "No audio devices found."; return; }
         try
         {
-            den = new Denoiser(modelPath, !chkCpu.Checked); gate = new ClickGate(den.Rate); ApplyDb();
+            den = new Denoiser(modelPath, !chkCpu.Checked); gate = new ClickGate(den.Rate); gate.SetKeyboard(learnSens, learnMs); den.RoomProfile = roomSaved; den.UseRoom = chkRoom.Checked; ApplyDb();
             cap = new WasapiCapture(ins[cmbIn.SelectedIndex], true, 20);
             capBuf = new BufferedWaveProvider(cap.WaveFormat) { DiscardOnBufferOverflow = true, ReadFully = false, BufferDuration = TimeSpan.FromSeconds(1) };
             cap.DataAvailable += delegate(object s, WaveInEventArgs e) { capBuf.AddSamples(e.Buffer, 0, e.BytesRecorded); };
@@ -389,7 +434,7 @@ class MainForm : Form
 
     void Stop()
     {
-        run = false;
+        run = false; phase = 0; btnLearn.On = false; btnLearn.Text = "Learn my environment";
         if (worker != null) { worker.Join(1000); worker = null; }
         try { if (cap != null) cap.StopRecording(); } catch { }
         try { if (render != null) render.Stop(); } catch { }
@@ -444,13 +489,43 @@ class MainForm : Form
         lblRes.Text = "This app   CPU " + cpu.ToString("F0") + "%   GPU " + Math.Min(100, gpu).ToString("F0") + "%   RAM " + (p.WorkingSet64 >> 20) + " MB";
     }
 
+    // Two short steps: 5 s of quiet (learns the room's steady noise), then 8 s of typing/clicking (learns the keyboard gate).
+    void StartLearning()
+    {
+        if (phase != 0) return;
+        holdStatusUntil = DateTime.UtcNow.AddSeconds(14);
+        if (!run || gate == null) { lblStatus.ForeColor = Theme.Red; lblStatus.Text = "Press Start first, then learn."; return; }
+        den.StartRoomLearning(); phase = 1; learnUntil = DateTime.UtcNow.AddSeconds(5);
+        btnLearn.On = true; btnLearn.Text = "Listening..."; lblStatus.ForeColor = Theme.Text; lblStatus.Text = "Step 1 of 2: stay quiet for 5 seconds.";
+    }
+
+    void LearnTick()
+    {
+        if (phase == 1 && DateTime.UtcNow >= learnUntil)
+        {
+            bool ok; roomMsg = den.FinishRoomLearning(out ok);
+            if (ok) { roomSaved = den.RoomProfile; chkRoom.Enabled = true; chkRoom.Checked = true; }
+            gate.Learning = true; phase = 2; learnUntil = DateTime.UtcNow.AddSeconds(8);
+            lblStatus.ForeColor = Theme.Text; lblStatus.Text = "Step 2 of 2: type and click for 8 seconds. Don't talk.";
+        }
+        else if (phase == 2 && DateTime.UtcNow >= learnUntil)
+        {
+            phase = 0; bool ok; string keyMsg = gate.FinishLearning(out ok);
+            btnLearn.On = false; btnLearn.Text = "Learn my environment";
+            if (ok) { learnSens = gate.KeySens; learnMs = gate.KeyHoldMs; chkKeys.Checked = true; }
+            lblStatus.ForeColor = Theme.Text; lblStatus.Text = roomMsg + " " + keyMsg;
+            holdStatusUntil = DateTime.UtcNow.AddSeconds(8);
+        }
+    }
+
     void Tick()
     {
+        if (phase != 0) LearnTick();
         if (lblRes.Visible && ++resTick % 12 == 0) Resources();
         Invalidate(new Rectangle(420, 30, 20, 20));
         barIn.Value = Meter(lvlIn); barOut.Value = Meter(lvlOut);
         if (err != null) { string e = err; err = null; Stop(); lblStatus.ForeColor = Theme.Red; lblStatus.Text = "Stopped: " + e; return; }
-        if (run && den != null) { lblStatus.ForeColor = Theme.Muted; lblStatus.Text = den.DeviceInfo + " · " + den.LastMs.ToString("F1") + " ms / 10 ms audio"; }
+        if (run && den != null && DateTime.UtcNow > holdStatusUntil) { lblStatus.ForeColor = Theme.Muted; lblStatus.Text = den.DeviceInfo + " · " + den.LastMs.ToString("F1") + " ms / 10 ms audio"; }
         else if (lblStatus.Text == "") lblStatus.Text = "Idle";
     }
 

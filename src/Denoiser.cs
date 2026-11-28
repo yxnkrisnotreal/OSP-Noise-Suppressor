@@ -24,6 +24,14 @@ class Denoiser
     TensorFloat outTensor;                                // bound once and reused: no per-hop output allocation
     string inName, outName;
     int pend;
+    // Room profile ("learn my environment"): average input power per bin while the room is quiet. When on, the leftover steady
+    // noise the model lets through is subtracted per bin, tailored to this room. Not a retrained network.
+    readonly object roomLock = new object();
+    double[] roomSum; int roomFrames; float[] roomProf;
+    public volatile bool LearningRoom;
+    public volatile bool UseRoom = true;
+    public bool HasRoom { get { return roomProf != null; } }
+    public float[] RoomProfile { get { return roomProf; } set { if (value == null || value.Length == bins) roomProf = value; } }   // lets the UI keep it across Stop/Start
     public volatile float MinGain = 0.03f;                // max suppression, linear
     public double LastMs;                                 // last model run time
     public string DeviceInfo = "";
@@ -78,6 +86,20 @@ class Denoiser
         Reset();
     }
 
+    public void StartRoomLearning() { lock (roomLock) { roomSum = new double[bins]; roomFrames = 0; } LearningRoom = true; }
+
+    // At least 1 s of frames needed. The profile is the mean input power per bin.
+    public string FinishRoomLearning(out bool ok)
+    {
+        LearningRoom = false;
+        lock (roomLock)
+        {
+            if (roomSum == null || roomFrames < 100) { ok = false; return "Could not learn the room."; }
+            var prof = new float[bins]; for (int k = 0; k < bins; k++) prof[k] = (float)(roomSum[k] / roomFrames);
+            roomProf = prof; roomSum = null; ok = true; return "Room learned.";
+        }
+    }
+
     public void Reset()
     {
         for (int i = 0; i < feat.Length; i++) feat[i] = -12f;   // log10(1e-12): silence
@@ -122,9 +144,15 @@ class Denoiser
             var view = outTensor.GetAsVectorView();
             int baseIdx = view.Count - bins;                  // newest frame = last `bins` values
             LastMs = sw0.Elapsed.TotalMilliseconds;
+            float[] prof = roomProf; bool useRoom = prof != null && UseRoom;
             for (int k = 0; k < bins; k++)
             {
-                float g = Math.Min(1f, Math.Max(MinGain, view[baseIdx + k]));
+                float g = Math.Min(1f, view[baseIdx + k]);
+                float pin = re[k] * re[k] + im[k] * im[k];
+                if (LearningRoom) lock (roomLock) { if (roomSum != null) { roomSum[k] += pin; if (k == 0) roomFrames++; } }
+                // personal pass: subtract this room's steady noise from what the model left (over-subtraction 1.2, floor -10 dB)
+                if (useRoom) g *= (float)Math.Sqrt(Math.Max(0.1, 1.0 - 1.2 * prof[k] / Math.Max(pin, 1e-12f)));
+                g = Math.Max(MinGain, g);
                 re[k] *= g; im[k] *= g;
             }
         }
