@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Security.Cryptography;
 using Windows.AI.MachineLearning;
 
 // NSNet2 (Microsoft DNS Challenge baseline) run through Windows ML / DirectML on the GPU.
@@ -19,14 +21,32 @@ class Denoiser
     readonly List<float> outQ = new List<float>();
     LearningModelSession session;
     LearningModelBinding binding;
+    TensorFloat outTensor;                                // bound once and reused: no per-hop output allocation
     string inName, outName;
     int pend;
     public volatile float MinGain = 0.03f;                // max suppression, linear
     public double LastMs;                                 // last model run time
     public string DeviceInfo = "";
 
+    // Pinned SHA-256 of the two Microsoft NSNet2 files this app was built and tested with. A swapped or corrupted model is refused.
+    static readonly Dictionary<string, string> Known = new Dictionary<string, string>
+    {
+        { "nsnet2-20ms-48k-baseline.onnx", "E7386855E8CB99B8B502EEDB891A243E8746C019B6D29327633E2344CA520453" },
+        { "nsnet2-20ms-baseline.onnx", "88429B6253600BE840AB816F46F466811D20078142FB12BFF8CAFE2B27BD4CA9" },
+    };
+
+    static void VerifyModel(string path)
+    {
+        string want;
+        if (!Known.TryGetValue(Path.GetFileName(path).ToLowerInvariant(), out want)) throw new Exception("Unrecognised model file: " + Path.GetFileName(path));
+        string got;
+        using (var sha = SHA256.Create()) using (var fs = File.OpenRead(path)) got = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
+        if (!got.Equals(want, StringComparison.OrdinalIgnoreCase)) throw new Exception("Model file does not match the expected NSNet2 file (wrong or damaged). Delete it and run get-models.bat again.");
+    }
+
     public Denoiser(string modelPath, bool gpu)
     {
+        VerifyModel(modelPath);
         bool hi = modelPath.IndexOf("48k", StringComparison.OrdinalIgnoreCase) >= 0;
         Rate = hi ? 48000 : 16000; win = hi ? 960 : 320; hop = hi ? 512 : 160; fft = hi ? 1024 : 320; bins = fft / 2 + 1; Delay = win - hop;
         aw = new float[win]; sw = new float[win]; frame = new float[win]; ola = new float[win]; feat = new float[History * bins];
@@ -49,8 +69,11 @@ class Denoiser
         var model = LearningModel.LoadFromFilePath(modelPath);
         inName = model.InputFeatures[0].Name; outName = model.OutputFeatures[0].Name;
         var dev = new LearningModelDevice(gpu ? LearningModelDeviceKind.DirectXHighPerformance : LearningModelDeviceKind.Cpu);
-        session = new LearningModelSession(model, dev);
+        // CloseModelOnSessionCreation: let WinML drop its own copy of the model once the session owns it
+        session = new LearningModelSession(model, dev, new LearningModelSessionOptions { CloseModelOnSessionCreation = true });
         binding = new LearningModelBinding(session);
+        outTensor = TensorFloat.Create(new long[] { 1, History, bins });
+        binding.Bind(outName, outTensor);
         DeviceInfo = (gpu ? "DirectML GPU" : "CPU") + ", " + (Rate / 1000) + " kHz model";
         Reset();
     }
@@ -91,15 +114,19 @@ class Denoiser
             feat[last + k] = (float)Math.Log10(Math.Max(r * r + m * m, 1e-12f));
         }
         var sw0 = Stopwatch.StartNew();
-        binding.Bind(inName, TensorFloat.CreateFromArray(new long[] { 1, History, bins }, feat));
-        var res = session.Evaluate(binding, "s");
-        var view = ((TensorFloat)res.Outputs[outName]).GetAsVectorView();
-        int baseIdx = view.Count - bins;                      // newest frame = last `bins` values
-        LastMs = sw0.Elapsed.TotalMilliseconds;
-        for (int k = 0; k < bins; k++)
+        // Dispose every WinRT tensor/result each hop: they hold native (not GC-visible) memory, so waiting for the GC lets it pile up.
+        using (var input = TensorFloat.CreateFromArray(new long[] { 1, History, bins }, feat))
         {
-            float g = Math.Min(1f, Math.Max(MinGain, view[baseIdx + k]));
-            re[k] *= g; im[k] *= g;
+            binding.Bind(inName, input);
+            session.Evaluate(binding, "s");
+            var view = outTensor.GetAsVectorView();
+            int baseIdx = view.Count - bins;                  // newest frame = last `bins` values
+            LastMs = sw0.Elapsed.TotalMilliseconds;
+            for (int k = 0; k < bins; k++)
+            {
+                float g = Math.Min(1f, Math.Max(MinGain, view[baseIdx + k]));
+                re[k] *= g; im[k] *= g;
+            }
         }
         // inverse real DFT, first `win` samples (bins 0 and fft/2 count once, the rest twice), then synthesis window + overlap-add
         float nyq = re[bins - 1];

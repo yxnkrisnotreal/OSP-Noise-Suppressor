@@ -11,23 +11,38 @@ using NAudio.Wave.SampleProviders;
 
 static class Program
 {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool SetDefaultDllDirectories(uint flags);
+
     [STAThread]
     static void Main(string[] args)
     {
+        SetDefaultDllDirectories(0x800 | 0x200);   // native DLLs only from System32 and the app folder, never the current directory or PATH
         string dir = AppDomain.CurrentDomain.BaseDirectory, model = Path.Combine(dir, "nsnet2-20ms-48k-baseline.onnx");
         if (!File.Exists(model)) model = Path.Combine(dir, "nsnet2-20ms-baseline.onnx");   // 16 kHz fallback
-        if (args.Length > 0 && args[0] == "--selftest") { Environment.ExitCode = SelfTest(model); return; }
+        // --selftest [cpu|gpu] [model file name]: offline check, writes selftest.txt
+        if (args.Length > 0 && args[0] == "--selftest")
+        {
+            if (args.Length > 2) model = Path.Combine(dir, args[2]);
+            Environment.ExitCode = SelfTest(model, !(args.Length > 1 && args[1] == "cpu")); return;
+        }
         Application.EnableVisualStyles();
         Application.Run(new MainForm(model));
     }
 
     // Offline end-to-end check: GPU model + DSP on synthetic "speech + white noise". Writes selftest.txt.
-    static int SelfTest(string model)
+    static string Mem()
+    {
+        var p = Process.GetCurrentProcess();
+        return string.Format("working set {0} MB, private {1} MB, managed heap {2} MB", p.WorkingSet64 >> 20, p.PrivateMemorySize64 >> 20, GC.GetTotalMemory(true) >> 20);
+    }
+
+    static int SelfTest(string model, bool gpu)
     {
         string log = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "selftest.txt");
         try
         {
-            var d = new Denoiser(model, true); d.MinGain = 0.03f;
+            string m0 = Mem();
+            var d = new Denoiser(model, gpu); d.MinGain = 0.03f; string m1 = Mem();
             int sr = d.Rate, N = sr * 6; var rnd = new Random(1);
             float[] noise = new float[N], speech = new float[N], inp = new float[N];
             for (int i = 0; i < N; i++)
@@ -47,6 +62,7 @@ static class Program
                 int g = d.Drain(tmp); for (int i = 0; i < g; i++) outp.Add(tmp[i]);
                 if (d.LastMs > 0) { sum += d.LastMs; cnt++; max = Math.Max(max, d.LastMs); }
             }
+            string m2 = Mem();
             int delay = d.Delay; // out[i + delay] ~ in[i]
             Func<IList<float>, int, int, double> rms = (x, a, b) => { double s = 0; for (int i = a; i < b; i++) s += x[i] * x[i]; return Math.Sqrt(s / (b - a)); };
             // noise-only region 0.5..2 s vs. same region of output
@@ -56,6 +72,7 @@ static class Program
             File.WriteAllText(log, string.Format(
                 "device: {0}\nnoise-only change: {1:F1} dB (more negative = better)\nspeech+noise change: {2:F1} dB\ninference avg {3:F2} ms, max {4:F2} ms per 10 ms hop ({5} hops)\n{6}\n",
                 d.DeviceInfo, nRed, 20 * Math.Log10(sOut / sIn), sum / cnt, max, cnt, nRed < -10 ? "PASS" : "FAIL: noise not suppressed"));
+            File.AppendAllText(log, "memory at start:      " + m0 + "\nmemory after model:   " + m1 + "\nmemory after 6 s run: " + m2 + "\n");
             // click gate: speech-like tone + a click burst; the click must drop a lot, the speech must not
             var gate = new ClickGate(sr); var cs = new float[sr * 3]; int at = sr + sr / 2;
             for (int i = 0; i < cs.Length; i++) { double t = (double)i / sr, s2 = 0; for (int h = 1; h <= 12; h++) s2 += Math.Sin(2 * Math.PI * 140 * h * t) / h; cs[i] = (float)(0.15 * s2 + (rnd.NextDouble() - 0.5) * 0.004); }
@@ -66,7 +83,16 @@ static class Program
             double clickDb = 20 * Math.Log10(pkOut / pkIn), voiceDb = 20 * Math.Log10(rms(co, sr / 2 + la, sr + la) / rms(cs, sr / 2, sr));
             bool gateOk = clickDb < -20 && voiceDb > -1;
             File.AppendAllText(log, string.Format("click gate: click {0:F1} dB, voice {1:F1} dB {2}\n", clickDb, voiceDb, gateOk ? "PASS" : "FAIL"));
-            return nRed < -10 && gateOk ? 0 : 1;
+            // keyboard mode: a softer, longer, lower thud on top of a voice-like tone
+            var kg = new ClickGate(sr) { Keyboard = true }; var ks = new float[sr * 3]; double lp = 0;
+            for (int i = 0; i < ks.Length; i++) { double t = (double)i / sr, s3 = 0; for (int h = 1; h <= 12; h++) s3 += Math.Sin(2 * Math.PI * 140 * h * t) / h; ks[i] = (float)(0.15 * s3 + (rnd.NextDouble() - 0.5) * 0.004); }
+            for (int i = 0; i < sr * 30 / 1000; i++) { lp = 0.6 * lp + (rnd.NextDouble() * 2 - 1); ks[at + i] += (float)(0.12 * lp * Math.Exp(-i / (sr * 0.012))); }
+            var ko = (float[])ks.Clone(); kg.Process(ko, ko.Length);
+            double kpIn = 0, kpOut = 0; for (int i = at; i < at + sr / 100; i++) { kpIn = Math.Max(kpIn, Math.Abs(ks[i])); kpOut = Math.Max(kpOut, Math.Abs(ko[i + la])); }
+            double keyDb = 20 * Math.Log10(kpOut / kpIn), keyVoiceDb = 20 * Math.Log10(rms(ko, sr / 2 + la, sr + la) / rms(ks, sr / 2, sr));
+            bool keysOk = keyDb < -12 && keyVoiceDb > -1;
+            File.AppendAllText(log, string.Format("keyboard gate: thud {0:F1} dB, voice {1:F1} dB {2}\n", keyDb, keyVoiceDb, keysOk ? "PASS" : "FAIL"));
+            return nRed < -10 && gateOk && keysOk ? 0 : 1;
         }
         catch (Exception e) { File.WriteAllText(log, "ERROR: " + e); return 2; }
     }
@@ -232,7 +258,7 @@ class MainForm : Form
     readonly string modelPath;
     Dropdown cmbIn = new Dropdown(), cmbOut = new Dropdown();
     Slider trkDb = new Slider();
-    Toggle chkBypass = new Toggle(), chkCpu = new Toggle(), chkClick = new Toggle();
+    Toggle chkBypass = new Toggle(), chkCpu = new Toggle(), chkClick = new Toggle(), chkKeys = new Toggle();
     ClickGate gate;
     CutButton btn = new CutButton();
     Meter barIn = new Meter(), barOut = new Meter();
@@ -261,10 +287,10 @@ class MainForm : Form
     public MainForm(string modelPath)
     {
         this.modelPath = modelPath;
-        Text = "Noise Suppressor"; ClientSize = new Size(460, 524); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
+        Text = "OSP Noise Suppressor"; ClientSize = new Size(460, 524); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);   // the logo embedded in the exe
         BackColor = Theme.Bg; ForeColor = Theme.Text; Font = new Font("Segoe UI", 9f); DoubleBuffered = true;
-        var title = new Label { Text = "Noise suppressor", Font = new Font("Segoe UI Semibold", 17f), ForeColor = Theme.Text, BackColor = Theme.Bg, AutoSize = false };
+        var title = new Label { Text = "OSP Noise Suppressor", Font = new Font("Segoe UI Semibold", 17f), ForeColor = Theme.Text, BackColor = Theme.Bg, AutoSize = false };
         title.SetBounds(24, 22, 280, 34); Controls.Add(title);
         lblStatus.SetBounds(24, 58, 412, 18); lblStatus.ForeColor = Theme.Muted; lblStatus.BackColor = Theme.Bg; Controls.Add(lblStatus);
         lnkRes.Text = "Resources"; lnkRes.SetBounds(316, 28, 96, 28);
@@ -279,7 +305,7 @@ class MainForm : Form
         trkDb.ValueChanged += delegate { ApplyDb(); }; Controls.Add(trkDb);
         Cap("In", 24, 308, 34, ContentAlignment.MiddleLeft); barIn.SetBounds(64, 315, 372, 6); Controls.Add(barIn);
         Cap("Out", 24, 334, 34, ContentAlignment.MiddleLeft); barOut.SetBounds(64, 341, 372, 6); Controls.Add(barOut);
-        Style(chkClick, "Mute mouse clicks", 24, 378); chkClick.Checked = true; Style(chkBypass, "Bypass (hear the raw mic)", 236, 378); Style(chkCpu, "Use CPU instead of GPU", 24, 410);
+        Style(chkClick, "Mute mouse clicks", 24, 378); chkClick.Checked = true; Style(chkBypass, "Bypass (hear the raw mic)", 236, 378); Style(chkCpu, "Use CPU instead of GPU", 24, 410); Style(chkKeys, "Mute keyboard clicks", 236, 410);
         btn.Text = "Start"; btn.SetBounds(24, 452, 412, 48); btn.Click += delegate { if (run) Stop(); else Start(); }; Controls.Add(btn);
         FillDevices(); ApplyDb();
         bool cable = false;
@@ -385,7 +411,7 @@ class MainForm : Form
             {
                 int n = src.Read(buf, 0, buf.Length);
                 if (n == 0) { Thread.Sleep(3); continue; }
-                gate.On = chkClick.Checked; Array.Copy(buf, gbuf, n); gate.Process(gbuf, n);   // bypass still hears the raw mic
+                gate.On = chkClick.Checked || chkKeys.Checked; gate.Keyboard = chkKeys.Checked; Array.Copy(buf, gbuf, n); gate.Process(gbuf, n);   // bypass still hears the raw mic
                 den.Push(gbuf, n);
                 int m = den.Drain(outb);
                 float[] send = chkBypass.Checked ? buf : outb; int cnt = chkBypass.Checked ? n : m;

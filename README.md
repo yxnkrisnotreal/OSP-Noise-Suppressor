@@ -1,11 +1,11 @@
 <div align="center">
 
-<img src="assets/logo.png" width="120" alt="AMD Noise Suppression App logo">
+<img src="assets/logo.png" width="120" alt="OSP Noise Suppressor logo">
 
-# AMD Noise Suppression App
+# OSP Noise Suppressor
 
 **Real-time AI noise suppression for your microphone, running on your GPU.**
-Fans, AC hum, keyboard clatter and mouse clicks, gone before they reach Discord, OBS or your call.
+Fans, AC hum and mouse or keyboard clicks, gone before they reach Discord, OBS or your call.
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?logo=windows&logoColor=white)
 ![DirectML](https://img.shields.io/badge/GPU-DirectML%20%2F%20Windows%20ML-ED1C24)
@@ -29,6 +29,7 @@ It sits between your microphone and the apps that listen to it. Your voice goes 
 |---|---|
 | 🧠 **AI noise removal** | Microsoft's NSNet2 model (48 kHz, full-band voice) runs on the GPU through Windows ML / DirectML. Steady noise like fans and air conditioning is its specialty. |
 | 🖱️ **Mouse-click muting** | A small rule-based gate catches short, sharp clicks and mutes them for about 10 ms before the AI sees the audio. |
+| ⌨️ **Keyboard-click muting** | A more sensitive mode of the same gate for key thuds. It mutes about 30 ms per hit, so it is off by default. |
 | 🎚️ **Noise reduction slider** | Choose how hard it cuts, from 6 dB (gentle) to 60 dB (aggressive). |
 | 🔁 **Bypass switch** | Hear the raw mic instantly to compare. |
 | 🖥️ **CPU fallback** | No suitable GPU? Switch the model to run on the CPU. |
@@ -51,7 +52,7 @@ flowchart LR
 3. Every 10.7 ms the model sees the last ~0.7 s of audio as a log-power spectrogram and predicts a gain for each frequency bin. Bins that are noise are turned down.
 4. The cleaned audio is written to a virtual audio cable. Other apps record from the other end of the cable.
 
-On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps up easily.
+On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps up easily, and the app sits at roughly 135 to 140 MB of RAM while running (most of that is Windows ML and the model).
 
 ## ✅ Requirements
 
@@ -65,9 +66,9 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 ### Option A: download the app (no building)
 
 1. Install VB-Cable (step 1 below).
-2. Get `NoiseSuppressor-v1.0.0.zip` from the [Releases page](https://github.com/yxnkrisnotreal/AMD-Noise-Suppression-App/releases) and unzip it anywhere.
+2. Get `OSP-Noise-Suppressor-v1.1.0.zip` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and unzip it anywhere.
 3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
-4. Run `NoiseSuppressor.exe` and follow "Run it" below.
+4. Run `OSP-Noise-Suppressor.exe` and follow "Run it" below.
 
 The exe is not code-signed, so Windows SmartScreen may warn you the first time. Click "More info", then "Run anyway", or build it yourself from source (Option B) if you would rather not trust a download.
 
@@ -78,16 +79,16 @@ The exe is not code-signed, so Windows SmartScreen may warn you the first time. 
 **2. Get the code and build it (Option B).** You do not need Visual Studio or the .NET SDK. The build uses the C# compiler that comes with Windows.
 
 ```bat
-git clone https://github.com/yxnkrisnotreal/AMD-Noise-Suppression-App.git
-cd AMD-Noise-Suppression-App
+git clone https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor.git
+cd OSP-Noise-Suppressor
 build.bat
 ```
 
-The first run downloads [NAudio](https://github.com/naudio/NAudio) from NuGet and Microsoft's two NSNet2 models from GitHub (about 35 MB), then compiles. The result is `build\app\NoiseSuppressor.exe`. Keep the other files in that folder next to it. Copy the whole `app` folder if you want to move it.
+The first run downloads [NAudio](https://github.com/naudio/NAudio) from NuGet and Microsoft's two NSNet2 models from GitHub (about 35 MB), then compiles. The result is `build\app\OSP-Noise-Suppressor.exe`. Keep the other files in that folder next to it. Copy the whole `app` folder if you want to move it.
 
 **3. Run it.**
 
-1. Open `build\app\NoiseSuppressor.exe`.
+1. Open `build\app\OSP-Noise-Suppressor.exe`.
 2. **Microphone:** pick your real mic.
 3. **Send cleaned audio to:** pick **CABLE Input**.
 4. Click **Start**.
@@ -103,17 +104,37 @@ Click **Stop** when you are done. Leave the window open while you use the virtua
 | **Send cleaned audio to** | The virtual cable input. Other apps read the matching "CABLE Output". |
 | **Noise reduction** | Maximum amount of cut. 30 dB is a good start. For loud fans or AC, try 40 to 60 dB. Lower it if your voice sounds thin or watery. |
 | **Mute mouse clicks** | On by default. Turn it off if your voice sounds chopped, since hard "p", "t" and "k" sounds can look like clicks. |
+| **Mute keyboard clicks** | Off by default. Turn it on while you type. It is more sensitive and mutes longer than the mouse setting, so it can clip your voice if you talk while typing. |
 | **Bypass** | Sends the raw mic through, clicks and all, so you can compare. |
 | **Use CPU instead of GPU** | Runs the model on the processor. Only needed if the GPU path fails. Set it before you click Start. |
 | **Resources** | Shows CPU %, GPU % and RAM for this app. |
 
+## 🔒 Privacy
+
+Your audio stays on your PC. Specifically:
+
+- **No network code at run time.** No telemetry, accounts, update checks or cloud processing. With the app running and processing audio, Windows showed zero TCP connections and zero UDP endpoints owned by it.
+- **Audio is not saved.** It is processed in memory and handed to the virtual cable. Nothing is recorded or logged to disk, and the app writes no settings or registry keys. The only file it can write is `selftest.txt`, and only when you run `--selftest`.
+- **The only link it can open** is the VB-Cable download page, and only if you click the "No virtual cable found" message.
+- **Internet is used only to get the build ingredients:** `build.bat` and `get-models.bat` download NAudio (NuGet) and Microsoft's models (GitHub), once.
+- **Models are checked.** The app and both scripts verify each model file against a pinned SHA-256 and refuse a file that doesn't match. The hashes are those of the files the app was tested with, so they catch swaps and corruption, not a problem at the source itself.
+- **Native DLLs load only from System32 and the app folder**, so a stray DLL in your current folder or `PATH` can't be picked up.
+
+Things outside the app's control: Windows shows its microphone-in-use indicator, the GPU driver may keep a shader cache, and Windows' own diagnostic-data setting applies to Windows ML.
+
+To make "no network" a hard guarantee, block the exe in the Windows firewall (run once in an administrator PowerShell, with your own path):
+
+```powershell
+New-NetFirewallRule -DisplayName "Block OSP Noise Suppressor" -Program "C:\path\to\OSP-Noise-Suppressor.exe" -Direction Outbound -Action Block
+```
+
 ## 🧪 Self-test
 
 ```bat
-build\app\NoiseSuppressor.exe --selftest
+build\app\OSP-Noise-Suppressor.exe --selftest
 ```
 
-Runs the whole pipeline on a synthetic signal (speech-like tone plus noise plus a click) with no audio devices, and writes `selftest.txt` next to the exe. On the test machine it reports about 30 dB of noise reduction, the click down by more than 60 dB, the voice unchanged, and the model time per frame.
+Add `cpu` to test the CPU path, or a model file name to test the other model (`--selftest gpu nsnet2-20ms-baseline.onnx`). Runs the whole pipeline on a synthetic signal (speech-like tone plus noise plus a click) with no audio devices, and writes `selftest.txt` next to the exe. On the test machine it reports about 30 dB of noise reduction, the click down by more than 60 dB, the voice unchanged, the model time per frame, and memory use.
 
 ## 🛠️ Troubleshooting
 
@@ -133,7 +154,7 @@ Runs the whole pipeline on a synthetic signal (speech-like tone plus noise plus 
 - Windows picks which GPU DirectML uses. On a PC with two GPUs, confirm in Task Manager that it is the one you want.
 - It adds a short delay: about 20 ms from the model, plus the cable's own buffering.
 - The output is mono, and only one input at a time is supported.
-- The click gate is a rule-based detector with a fixed sensitivity, not a trained model.
+- The mouse and keyboard click gates are rule-based detectors with fixed sensitivities, not trained models. They were tested on synthetic clicks and thuds, not on a wide range of real keyboards and mice.
 - The release exe is unsigned, so Windows SmartScreen may warn about it. There is no installer.
 
 ## 🙏 Credits
