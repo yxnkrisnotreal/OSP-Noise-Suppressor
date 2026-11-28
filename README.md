@@ -66,7 +66,7 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 
 ### Option A: installer (easiest)
 
-1. Download `OSP-Noise-Suppressor-Setup-v1.2.2.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
+1. Download `OSP-Noise-Suppressor-Setup-v1.3.0.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
 2. Leave **Also install VB-Cable** ticked (it is shown only if VB-Cable is not already installed) and click **Install**. The app installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\OSP Noise Suppressor`, the two Microsoft models are downloaded and verified, and a Start menu shortcut is added.
 3. If you ticked VB-Cable, the installer downloads VB-Audio's official pack from vb-audio.com, checks its SHA-256 and publisher, then opens **VB-Audio's own setup**. It asks for administrator rights, and you click **Install Driver** there. Restart Windows afterwards so the virtual microphone appears.
 4. Open **OSP Noise Suppressor** from the Start menu and follow "Run it" below.
@@ -78,7 +78,7 @@ To remove the app, use Settings, Apps, Installed apps, **OSP Noise Suppressor**,
 ### Option A2: portable zip
 
 1. Install VB-Cable (step 1 below).
-2. Get `OSP-Noise-Suppressor-v1.2.2.zip` from the Releases page and unzip it anywhere.
+2. Get `OSP-Noise-Suppressor-v1.3.0.zip` from the Releases page and unzip it anywhere.
 3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
 4. Run `OSP-Noise-Suppressor.exe` and follow "Run it" below.
 
@@ -167,7 +167,7 @@ Add `cpu` to test the CPU path, or a model file name to test the other model (`-
 
 ## 🧪 Experimental: VST3 plugin
 
-The `plugin\` folder holds the same noise suppression as a **VST3 effect**, so a host that applies VST3 plugins to your microphone system-wide can clean it for every app without a virtual audio driver. It was tried in the VST3 community build of Equalizer APO on one PC and one mic: background noise dropped about 29 dB and speech level stayed about the same. The plugin ran on the GPU there (Equalizer APO runs plugins in its own helper process, not in the Windows audio service). It is not part of the releases; see [plugin/README.md](plugin/README.md) for the details and limits.
+The `plugin\` folder holds the same noise suppression as a **VST3 effect**, so a host that applies VST3 plugins to your microphone system-wide can clean it for every app without a virtual audio driver. It was tried in the VST3 community build of Equalizer APO on one PC and one mic: background noise dropped about 29 dB and speech level stayed about the same. The plugin ran on the GPU there (Equalizer APO runs plugins in its own helper process, not in the Windows audio service). The app has a switch to turn the plugin on or off (Windows asks for permission each time) and shows the plugin's input and output levels. It is not part of the releases; see [plugin/README.md](plugin/README.md) for the details and limits.
 
 ## ⚠️ Known limits
 
