@@ -96,7 +96,7 @@ build.bat
 
 The first run downloads [NAudio](https://github.com/naudio/NAudio) from NuGet and Microsoft's two NSNet2 models from GitHub (about 35 MB), then compiles. The result is `build\app\OSP-Noise-Suppressor.exe`. Keep the other files in that folder next to it. Copy the whole `app` folder if you want to move it.
 
-To build the installer yourself, run `installeruild-installer.bat` afterwards. It produces `build\OSP-Noise-Suppressor-Setup.exe`.
+To build the installer yourself, run `installer\build-installer.bat` afterwards. It produces `build\OSP-Noise-Suppressor-Setup.exe`.
 
 **3. Run it.**
 
