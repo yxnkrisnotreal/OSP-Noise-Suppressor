@@ -64,14 +64,23 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 
 ## 🚀 Quick start
 
-### Option A: download the app (no building)
+### Option A: installer (easiest)
 
 1. Install VB-Cable (step 1 below).
-2. Get `OSP-Noise-Suppressor-v1.2.0.zip` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and unzip it anywhere.
+2. Download `OSP-Noise-Suppressor-Setup-v1.2.0.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
+3. Click **Install**. It installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\OSP Noise Suppressor`, downloads and verifies the two Microsoft models, and adds a Start menu shortcut.
+4. Open **OSP Noise Suppressor** from the Start menu and follow "Run it" below.
+
+To remove it, use Settings, Apps, Installed apps, **OSP Noise Suppressor**, Uninstall. It deletes the folder, shortcut and registry entry. For scripted installs, run `Setup.exe /S` (silent) with an optional `/D=C:\some folder` as the last argument.
+
+### Option A2: portable zip
+
+1. Install VB-Cable (step 1 below).
+2. Get `OSP-Noise-Suppressor-v1.2.0.zip` from the Releases page and unzip it anywhere.
 3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
 4. Run `OSP-Noise-Suppressor.exe` and follow "Run it" below.
 
-The exe is not code-signed, so Windows SmartScreen may warn you the first time. Click "More info", then "Run anyway", or build it yourself from source (Option B) if you would rather not trust a download.
+The installer and the exe are not code-signed, so Windows SmartScreen may warn you the first time. Click "More info", then "Run anyway", or build it yourself from source (Option B) if you would rather not trust a download.
 
 ### Option B: build from source
 
@@ -86,6 +95,8 @@ build.bat
 ```
 
 The first run downloads [NAudio](https://github.com/naudio/NAudio) from NuGet and Microsoft's two NSNet2 models from GitHub (about 35 MB), then compiles. The result is `build\app\OSP-Noise-Suppressor.exe`. Keep the other files in that folder next to it. Copy the whole `app` folder if you want to move it.
+
+To build the installer yourself, run `installeruild-installer.bat` afterwards. It produces `build\OSP-Noise-Suppressor-Setup.exe`.
 
 **3. Run it.**
 
@@ -159,7 +170,7 @@ Add `cpu` to test the CPU path, or a model file name to test the other model (`-
 - It adds a short delay: about 20 ms from the model, plus the cable's own buffering.
 - The output is mono, and only one input at a time is supported.
 - "Learn my environment" tailors the settings to one room and one keyboard, but it is not neural-network training: the model itself is Microsoft's and is not retrained. The room profile suits steady noise (fans, hum); it does nothing for changing noise like voices or traffic. The click gates are rule-based detectors, not trained models. They were tested on synthetic clicks and thuds, not on a wide range of real keyboards and mice.
-- The release exe is unsigned, so Windows SmartScreen may warn about it. There is no installer.
+- The installer and exe are unsigned, so Windows SmartScreen may warn about them.
 
 ## 🙏 Credits
 
