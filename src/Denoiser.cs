@@ -9,7 +9,7 @@ using Windows.AI.MachineLearning;
 // Two models, picked by file name: 16 kHz (320-sample window, hop 160) and 48 kHz (960 window, 1024 FFT, hop 512).
 // Both are log-power-spectrum -> per-bin gain, 20 ms windows. The ONNX models are stateless,
 // so each hop re-runs the model on the last History frames and keeps the newest gain row.
-class Denoiser
+class Denoiser : IDisposable
 {
     const int History = 64;
     public readonly int Rate, Delay;                      // sample rate this model needs; output lags input by Delay samples
@@ -98,6 +98,14 @@ class Denoiser
             var prof = new float[bins]; for (int k = 0; k < bins; k++) prof[k] = (float)(roomSum[k] / roomFrames);
             roomProf = prof; roomSum = null; ok = true; return "Room learned.";
         }
+    }
+
+    // Frees the WinML session, its GPU/native memory and the output tensor now, instead of whenever the GC gets to them.
+    public void Dispose()
+    {
+        if (outTensor != null) { outTensor.Dispose(); outTensor = null; }
+        if (session != null) { session.Dispose(); session = null; }
+        binding = null;
     }
 
     public void Reset()

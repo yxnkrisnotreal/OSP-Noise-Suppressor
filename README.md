@@ -66,17 +66,19 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 
 ### Option A: installer (easiest)
 
-1. Install VB-Cable (step 1 below).
-2. Download `OSP-Noise-Suppressor-Setup-v1.2.0.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
-3. Click **Install**. It installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\OSP Noise Suppressor`, downloads and verifies the two Microsoft models, and adds a Start menu shortcut.
+1. Download `OSP-Noise-Suppressor-Setup-v1.2.1.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
+2. Leave **Also install VB-Cable** ticked (it is shown only if VB-Cable is not already installed) and click **Install**. The app installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\OSP Noise Suppressor`, the two Microsoft models are downloaded and verified, and a Start menu shortcut is added.
+3. If you ticked VB-Cable, the installer downloads VB-Audio's official pack from vb-audio.com, checks its SHA-256 and publisher, then opens **VB-Audio's own setup**. It asks for administrator rights, and you click **Install Driver** there. Restart Windows afterwards so the virtual microphone appears.
 4. Open **OSP Noise Suppressor** from the Start menu and follow "Run it" below.
 
-To remove it, use Settings, Apps, Installed apps, **OSP Noise Suppressor**, Uninstall. It deletes the folder, shortcut and registry entry. For scripted installs, run `Setup.exe /S` (silent) with an optional `/D=C:\some folder` as the last argument.
+If the VB-Cable step fails or you cancel it, the app is still installed, and you can install VB-Cable yourself from [vb-audio.com/Cable](https://vb-audio.com/Cable/). VB-Cable is made by VB-Audio and is not part of this project; see [its licence](https://vb-audio.com/Services/licensing.htm).
+
+To remove the app, use Settings, Apps, Installed apps, **OSP Noise Suppressor**, Uninstall. It deletes the folder, shortcut and registry entry, and leaves VB-Cable alone because other programs may use it. For scripted installs, run `Setup.exe /S` (silent; add `/VBCABLE` to include VB-Cable) with an optional `/D=C:\some folder` as the last argument.
 
 ### Option A2: portable zip
 
 1. Install VB-Cable (step 1 below).
-2. Get `OSP-Noise-Suppressor-v1.2.0.zip` from the Releases page and unzip it anywhere.
+2. Get `OSP-Noise-Suppressor-v1.2.1.zip` from the Releases page and unzip it anywhere.
 3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
 4. Run `OSP-Noise-Suppressor.exe` and follow "Run it" below.
 
@@ -131,7 +133,7 @@ Your audio stays on your PC. Specifically:
 - **What "learn my environment" keeps:** a list of about 500 numbers (the room's average noise per frequency) and two keyboard settings, in memory only. No audio is stored, and nothing is written to disk.
 - **Audio is not saved.** It is processed in memory and handed to the virtual cable. Nothing is recorded or logged to disk, and the app writes no settings or registry keys. The only file it can write is `selftest.txt`, and only when you run `--selftest`.
 - **The only link it can open** is the VB-Cable download page, and only if you click the "No virtual cable found" message.
-- **Internet is used only to get the build ingredients:** `build.bat` and `get-models.bat` download NAudio (NuGet) and Microsoft's models (GitHub), once.
+- **Internet is used only to get the ingredients, never while the app runs:** `build.bat`, `get-models.bat` and the installer download Microsoft's models (GitHub), once. The installer can also download VB-Audio's VB-Cable pack from vb-audio.com if you tick that box, checking its SHA-256 and publisher first.
 - **Models are checked.** The app and both scripts verify each model file against a pinned SHA-256 and refuse a file that doesn't match. The hashes are those of the files the app was tested with, so they catch swaps and corruption, not a problem at the source itself.
 - **Native DLLs load only from System32 and the app folder**, so a stray DLL in your current folder or `PATH` can't be picked up.
 

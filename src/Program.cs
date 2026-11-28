@@ -354,7 +354,7 @@ class MainForm : Form
         btn.Text = "Start"; btn.SetBounds(24, 486, 412, 48); btn.Click += delegate { if (run) Stop(); else Start(); }; Controls.Add(btn);
         FillDevices(); ApplyDb();
         bool cable = false;
-        foreach (var o in outs) if (o.FriendlyName.IndexOf("Cable Input", StringComparison.OrdinalIgnoreCase) >= 0) cable = true;
+        foreach (var o in outs) if (o.FriendlyName.IndexOf("Cable Input", StringComparison.OrdinalIgnoreCase) >= 0 || o.FriendlyName.IndexOf("OSP Noise Suppressor Input", StringComparison.OrdinalIgnoreCase) >= 0) cable = true;
         if (!cable)
         {
             lblStatus.Text = "No virtual cable found. Click to get VB-Cable (free), install it, restart this app.";
@@ -362,7 +362,7 @@ class MainForm : Form
             lblStatus.Click += delegate { if (lblStatus.Text.StartsWith("No virtual cable")) Process.Start("https://vb-audio.com/Cable/"); };
         }
         ui.Interval = 80; ui.Tick += delegate { Tick(); }; ui.Start();
-        FormClosing += delegate { Stop(); };
+        FormClosing += delegate { Stop(); foreach (var c in gpuCounters.Values) c.Dispose(); gpuCounters.Clear(); };
         Shown += delegate { ActiveControl = null; };   // no focus ring until the keyboard is used
     }
 
@@ -380,7 +380,7 @@ class MainForm : Form
 
     static bool IsVirtual(string n)
     {
-        foreach (string k in new[] { "Cable", "Voicemeeter", "Virtual", "Steam" }) if (n.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        foreach (string k in new[] { "Cable", "Voicemeeter", "Virtual", "Steam", "OSP Noise Suppressor" }) if (n.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) return true;
         return false;
     }
 
@@ -394,7 +394,7 @@ class MainForm : Form
         try { string n = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console).FriendlyName; so = Math.Max(0, cmbOut.Items.IndexOf(n)); } catch { }
         // our own driver first, VB-Cable as a fallback
         for (int i = 0; i < outs.Count; i++) if (outs[i].FriendlyName.IndexOf("CABLE Input", StringComparison.OrdinalIgnoreCase) >= 0) so = i;
-        for (int i = 0; i < outs.Count; i++) if (outs[i].FriendlyName.IndexOf("Noise Suppressor Cable Input", StringComparison.OrdinalIgnoreCase) >= 0) so = i;
+        for (int i = 0; i < outs.Count; i++) if (outs[i].FriendlyName.IndexOf("OSP Noise Suppressor Input", StringComparison.OrdinalIgnoreCase) >= 0) so = i;
         // default to a real mic: virtual devices (cables, Voicemeeter...) would loop the output back into itself
         if (ins.Count > si && IsVirtual(ins[si].FriendlyName))
             for (int i = 0; i < ins.Count; i++) if (!IsVirtual(ins[i].FriendlyName)) { si = i; break; }
@@ -435,10 +435,12 @@ class MainForm : Form
     void Stop()
     {
         run = false; phase = 0; btnLearn.On = false; btnLearn.Text = "Learn my environment";
-        if (worker != null) { worker.Join(1000); worker = null; }
+        bool stopped = true;
+        if (worker != null) { stopped = worker.Join(3000); worker = null; }
         try { if (cap != null) cap.StopRecording(); } catch { }
         try { if (render != null) render.Stop(); } catch { }
         if (cap != null) cap.Dispose(); if (render != null) render.Dispose(); cap = null; render = null;
+        if (stopped) { if (den != null) { den.Dispose(); den = null; } gate = null; GC.Collect(); }   // only free it once the worker is really done with it
         btn.Text = "Start"; cmbIn.Enabled = cmbOut.Enabled = chkCpu.Enabled = true;
         lvlIn = lvlOut = 0;
     }
