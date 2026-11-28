@@ -62,9 +62,20 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 
 ## 🚀 Quick start
 
+### Option A: download the app (no building)
+
+1. Install VB-Cable (step 1 below).
+2. Get `NoiseSuppressor-v1.0.0.zip` from the [Releases page](https://github.com/yxnkrisnotreal/AMD-Noise-Suppression-App/releases) and unzip it anywhere.
+3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
+4. Run `NoiseSuppressor.exe` and follow "Run it" below.
+
+The exe is not code-signed, so Windows SmartScreen may warn you the first time. Click "More info", then "Run anyway", or build it yourself from source (Option B) if you would rather not trust a download.
+
+### Option B: build from source
+
 **1. Install VB-Cable.** Download it from [vb-audio.com/Cable](https://vb-audio.com/Cable/), unzip, run `VBCABLE_Setup_x64.exe` as administrator, and reboot.
 
-**2. Get the code and build it.** You do not need Visual Studio or the .NET SDK. The build uses the C# compiler that comes with Windows.
+**2. Get the code and build it (Option B).** You do not need Visual Studio or the .NET SDK. The build uses the C# compiler that comes with Windows.
 
 ```bat
 git clone https://github.com/yxnkrisnotreal/AMD-Noise-Suppression-App.git
@@ -123,11 +134,11 @@ Runs the whole pipeline on a synthetic signal (speech-like tone plus noise plus 
 - It adds a short delay: about 20 ms from the model, plus the cable's own buffering.
 - The output is mono, and only one input at a time is supported.
 - The click gate is a rule-based detector with a fixed sensitivity, not a trained model.
-- Source code only. There is no installer or prebuilt release yet.
+- The release exe is unsigned, so Windows SmartScreen may warn about it. There is no installer.
 
 ## 🙏 Credits
 
-- **[NSNet2](https://github.com/microsoft/DNS-Challenge)**, the noise-suppression model, by Microsoft Research (MIT licence). The model files are downloaded from Microsoft's repository at build time and are not stored in this repo.
+- **[NSNet2](https://github.com/microsoft/DNS-Challenge)**, the noise-suppression model, by Microsoft Research. Microsoft's repository licenses its code under MIT and its other content under CC BY 4.0. Because the model files' own terms are not spelled out, they are downloaded from Microsoft at build time or by `get-models.bat` and are not stored or redistributed here.
 - **[NAudio](https://github.com/naudio/NAudio)** by Mark Heath (MIT licence) for audio capture and playback.
 - **[VB-Cable](https://vb-audio.com/Cable/)** by VB-Audio, the virtual cable. Not included, and installed separately under its own terms.
 
