@@ -54,6 +54,11 @@ struct LevelBlock
 	void put (float in, float out) { if (v) { v->in = in; v->out = out; v->tick = GetTickCount (); } }
 };
 
+// Settings from the OSP app (optional): the app creates this block while it runs the plugin, and the plugin follows it: reduction, mouse/keyboard
+// gate, room profile and "learn" requests, so the app's controls drive the same engine. Layout must match PluginLink.cs. Values are clamped here.
+struct AppControl { volatile float reduceDb; volatile uint32_t flags; volatile float keySens; volatile int32_t keyHold; volatile uint32_t learnSeq, profileSeq, magic; volatile float profile[513]; };
+constexpr uint32_t kCtlMagic = 0x4F535031;
+
 // streaming linear resampler (host rate <-> 48 kHz). shortcut: no anti-alias filter, fine for 44.1/48/32 kHz, aliases when downsampling from 96 kHz+
 struct Lin
 {
@@ -76,7 +81,7 @@ class OspProcessor : public AudioEffect
 {
 public:
 	OspProcessor () { setControllerClass (ControllerUID); }
-	~OspProcessor () override { den.close (); }
+	~OspProcessor () override { den.close (); if (ctl) UnmapViewOfFile ((void*)ctl); if (ctlMap) CloseHandle (ctlMap); }
 	static FUnknown* createInstance (void*) { return (IAudioProcessor*)new OspProcessor; }
 
 	tresult PLUGIN_API initialize (FUnknown* ctx) SMTG_OVERRIDE
@@ -122,6 +127,7 @@ public:
 	tresult PLUGIN_API process (ProcessData& d) SMTG_OVERRIDE
 	{
 		if (d.inputParameterChanges) applyParams (*d.inputParameterChanges);
+		pollApp (d.outputParameterChanges);
 		if (!statusSent && d.outputParameterChanges) { send (d.outputParameterChanges, kStatus, den.isReady () ? (den.onGpu ? 1.0 : 0.5) : 0.0); statusSent = true; }   // lets the user see whether the GPU is really in use
 		int n = d.numSamples; if (n <= 0 || d.numInputs < 1 || d.numOutputs < 1) return kResultOk;
 		AudioBusBuffers& in = d.inputs[0]; AudioBusBuffers& out = d.outputs[0];
@@ -177,6 +183,33 @@ public:
 
 private:
 	LevelBlock levels;
+	HANDLE ctlMap = nullptr; const AppControl* ctl = nullptr; DWORD ctlTry = 0; uint32_t seenLearn = 0, seenProfile = 0, seenFlags = 0xFFFFFFFF; float seenReduce = -1.f, seenSens = -1.f; int32_t seenHold = -1;
+
+	void pollApp (IParameterChanges* out)
+	{
+		if (!ctl)
+		{   // look for the app's block once a second; once opened it stays valid even if the app restarts (the app re-uses the same block)
+			DWORD now = GetTickCount (); if (now - ctlTry < 1000) return; ctlTry = now;
+			ctlMap = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorControl"); if (!ctlMap) return;
+			ctl = (const AppControl*)MapViewOfFile (ctlMap, FILE_MAP_READ, 0, 0, sizeof (AppControl));
+			if (!ctl) { CloseHandle (ctlMap); ctlMap = nullptr; return; }
+			seenLearn = ctl->learnSeq;   // a learn request from before we looked is not ours to run
+		}
+		if (ctl->magic != kCtlMagic) return;
+		float red = ctl->reduceDb; if (std::isfinite (red) && red != seenReduce) { seenReduce = red; setReduction ((std::min (60.f, std::max (6.f, red)) - 6.0) / 54.0); }
+		uint32_t fl = ctl->flags; if (fl != seenFlags) { seenFlags = fl; mouse = fl & 1; keys = fl & 2; den.useRoom = fl & 4; }
+		float ks = ctl->keySens; int32_t kh = ctl->keyHold;
+		if (std::isfinite (ks) && (ks != seenSens || kh != seenHold)) { seenSens = ks; seenHold = kh; keySens = std::min (10.f, std::max (5.f, ks)); keyHold = std::min (60, std::max (10, (int)kh)); applyKeys (); }
+		uint32_t ps = ctl->profileSeq;
+		if (ps != seenProfile)
+		{
+			seenProfile = ps; std::vector<float> p (osp::Denoiser::Bins); bool ok = true;
+			for (int i = 0; i < osp::Denoiser::Bins; i++) { p[i] = ctl->profile[i]; if (!std::isfinite (p[i]) || p[i] < 0.f) ok = false; }
+			if (ok && den.isReady ()) den.setRoomProfile (p);
+		}
+		uint32_t ls = ctl->learnSeq;
+		if (ls != seenLearn) { seenLearn = ls; if (phase == 0 && den.isReady ()) { den.startRoomLearning (); phase = 1; left = (int64)(5 * rate); } }
+	}
 	uint32 primeSamples () const { return (uint32)std::ceil ((osp::Denoiser::Hop + 64) * rate / 48000.0); }   // output FIFO head start: one hop plus margin
 	void setReduction (double norm) { reductionDb = 6.0 + 54.0 * std::min (1.0, std::max (0.0, norm)); den.minGain = (float)std::pow (10.0, -reductionDb / 20.0); }
 	void applyKeys () { gate.setKeyboard (keySens, keyHold); }

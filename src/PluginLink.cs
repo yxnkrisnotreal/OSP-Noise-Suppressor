@@ -90,6 +90,41 @@ static class PluginLink
         return false;
     }
 
+    // ---- settings the app sends to the plugin (same layout as AppControl in plugin.cpp): reduceDb 0, flags 4 (1 mouse, 2 keys, 4 room),
+    // keySens 8, keyHold 12, learnSeq 16, profileSeq 20, magic 24, profile[513] 28 ----
+    const int CtlSize = 28 + 513 * 4; const uint CtlMagic = 0x4F535031;
+    static MemoryMappedFile cmap; static MemoryMappedViewAccessor cview;
+
+    // Creates (or re-opens, if the plugin still holds the last one) the block the plugin watches.
+    public static void ControlOpen()
+    {
+        if (cview != null) return;
+        cmap = MemoryMappedFile.CreateOrOpen("Local\\OSPNoiseSuppressorControl", CtlSize);
+        cview = cmap.CreateViewAccessor(0, CtlSize);
+        if (cview.ReadUInt32(24) != CtlMagic) cview.Write(24, CtlMagic);
+    }
+
+    public static void ControlClose()
+    {
+        if (cview != null) { cview.Dispose(); cview = null; }
+        if (cmap != null) { cmap.Dispose(); cmap = null; }
+    }
+
+    public static void Push(float reduceDb, bool mouse, bool keys, bool room, float keySens, int keyHold)
+    {
+        if (cview == null) return;
+        cview.Write(0, reduceDb); cview.Write(4, (uint)((mouse ? 1 : 0) | (keys ? 2 : 0) | (room ? 4 : 0))); cview.Write(8, keySens); cview.Write(12, keyHold);
+    }
+
+    public static void PushProfile(float[] p)
+    {
+        if (cview == null || p == null || p.Length != 513) return;
+        for (int i = 0; i < 513; i++) cview.Write(28 + i * 4, p[i]);
+        cview.Write(20, cview.ReadUInt32(20) + 1);   // last, so the plugin never reads a half-written profile
+    }
+
+    public static void RequestLearn() { if (cview != null) cview.Write(16, cview.ReadUInt32(16) + 1); }
+
     static void Close()
     {
         if (view != null) { view.Dispose(); view = null; }
