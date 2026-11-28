@@ -1,6 +1,7 @@
 // OSP Noise Suppressor as a VST3 effect: runs the NSNet2 48 kHz model on the GPU (Windows ML) plus click gate and room profile.
 // Meant to be hosted by something that applies VST3 effects to a microphone system-wide, e.g. a VST3-capable Equalizer APO build.
 #include "core.h"
+#include <sddl.h>
 
 #include "public.sdk/source/main/pluginfactory.h"
 #include "public.sdk/source/vst/vstaudioeffect.h"
@@ -34,6 +35,24 @@ std::wstring findModel ()
 	for (auto& d : dirs) { std::wstring f = d + L"\\" + name; if (GetFileAttributesW (f.c_str ()) != INVALID_FILE_ATTRIBUTES) return f; }
 	return L"";
 }
+
+// Level meter for the OSP app: two peak values (before / after denoising) plus a timestamp, in a named shared-memory block. No audio is shared.
+// Same-session read access for everyone; only this process writes. shortcut: several plugin instances share one block (last writer wins), fine for one mic.
+struct SharedLevels { volatile float in, out; volatile DWORD tick; };
+struct LevelBlock
+{
+	HANDLE map = nullptr; SharedLevels* v = nullptr;
+	LevelBlock ()
+	{
+		SECURITY_ATTRIBUTES sa = { sizeof (sa), nullptr, FALSE };
+		if (!ConvertStringSecurityDescriptorToSecurityDescriptorW (L"D:(A;;GA;;;OW)(A;;GA;;;SY)(A;;GR;;;WD)", SDDL_REVISION_1, &sa.lpSecurityDescriptor, nullptr)) return;
+		map = CreateFileMappingW (INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof (SharedLevels), L"Local\\OSPNoiseSuppressorLevels");
+		LocalFree (sa.lpSecurityDescriptor);
+		if (map) v = (SharedLevels*)MapViewOfFile (map, FILE_MAP_WRITE, 0, 0, sizeof (SharedLevels));
+	}
+	~LevelBlock () { if (v) UnmapViewOfFile ((void*)v); if (map) CloseHandle (map); }
+	void put (float in, float out) { if (v) { v->in = in; v->out = out; v->tick = GetTickCount (); } }
+};
 
 // streaming linear resampler (host rate <-> 48 kHz). shortcut: no anti-alias filter, fine for 44.1/48/32 kHz, aliases when downsampling from 96 kHz+
 struct Lin
@@ -125,6 +144,8 @@ public:
 			float* o = out.channelBuffers32[c];
 			for (int i = 0; i < n; i++) o[i] = i < have ? host[head + i] : 0.f;   // underrun -> silence, never garbage
 		}
+		float pin = 0.f, pout = 0.f; for (int i = 0; i < n; i++) { pin = std::max (pin, std::fabs (mono[i])); pout = std::max (pout, std::fabs (out.channelBuffers32[0][i])); }
+		levels.put (pin, pout);
 		head += std::min (n, have); if (head > 16384) { host.erase (host.begin (), host.begin () + head); head = 0; }
 		out.silenceFlags = 0;
 		learnTick (n, d.outputParameterChanges);
@@ -155,6 +176,7 @@ public:
 	}
 
 private:
+	LevelBlock levels;
 	uint32 primeSamples () const { return (uint32)std::ceil ((osp::Denoiser::Hop + 64) * rate / 48000.0); }   // output FIFO head start: one hop plus margin
 	void setReduction (double norm) { reductionDb = 6.0 + 54.0 * std::min (1.0, std::max (0.0, norm)); den.minGain = (float)std::pow (10.0, -reductionDb / 20.0); }
 	void applyKeys () { gate.setKeyboard (keySens, keyHold); }

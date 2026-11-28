@@ -25,6 +25,7 @@ static class Program
             if (args.Length > 2) model = Path.Combine(dir, args[2]);
             Environment.ExitCode = SelfTest(model, !(args.Length > 1 && args[1] == "cpu")); return;
         }
+        if (args.Length == 2 && args[0] == "--plugin" && (args[1] == "on" || args[1] == "off")) { Environment.ExitCode = PluginLink.Edit(args[1] == "on"); return; }   // elevated helper copy
         Application.EnableVisualStyles();
         Application.Run(new MainForm(model));
     }
@@ -301,7 +302,8 @@ class MainForm : Form
     Slider trkDb = new Slider();
     Toggle chkBypass = new Toggle(), chkCpu = new Toggle(), chkClick = new Toggle(), chkKeys = new Toggle();
     ClickGate gate; GhostButton btnLearn = new GhostButton();
-    Toggle chkRoom = new Toggle(); float[] roomSaved;           // room profile is kept in memory only, never written to disk
+    Toggle chkPlugin = new Toggle(); bool pluginOn, pluginBusy; float plugIn, plugOut;
+    Toggle chkRoom = new Toggle(); float[] roomSaved;          // room profile is kept in memory only, never written to disk
     float learnSens = 6f; int learnMs = 30; int phase; string roomMsg = ""; DateTime learnUntil, holdStatusUntil;
     CutButton btn = new CutButton();
     Meter barIn = new Meter(), barOut = new Meter();
@@ -333,7 +335,7 @@ class MainForm : Form
     public MainForm(string modelPath)
     {
         this.modelPath = modelPath;
-        Text = "OSP Noise Suppressor"; ClientSize = new Size(460, 558); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
+        Text = "OSP Noise Suppressor"; ClientSize = new Size(460, 592); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);   // the logo embedded in the exe
         BackColor = Theme.Bg; ForeColor = Theme.Text; Font = new Font("Segoe UI", 9f); DoubleBuffered = true;
         var title = new Label { Text = "OSP Noise Suppressor", Font = new Font("Segoe UI Semibold", 17f), ForeColor = Theme.Text, BackColor = Theme.Bg, AutoSize = false };
@@ -354,7 +356,9 @@ class MainForm : Form
         Style(chkClick, "Mute mouse clicks", 24, 378); chkClick.Checked = true; Style(chkBypass, "Bypass (hear the raw mic)", 236, 378); Style(chkCpu, "Use CPU instead of GPU", 24, 410); Style(chkKeys, "Mute keyboard clicks", 236, 410);
         Style(chkRoom, "Use my room profile", 24, 442); chkRoom.Enabled = false; chkRoom.CheckedChanged += delegate { if (den != null) den.UseRoom = chkRoom.Checked; };
         btnLearn.Text = "Learn my environment"; btnLearn.SetBounds(236, 441, 200, 28); btnLearn.Click += delegate { StartLearning(); }; Controls.Add(btnLearn);
-        btn.Text = "Start"; btn.SetBounds(24, 486, 412, 48); btn.Click += delegate { if (run) Stop(); else Start(); }; Controls.Add(btn);
+        chkPlugin.Text = PluginLink.Installed ? "Use the system plugin (Equalizer APO) instead" : "System plugin not installed"; chkPlugin.SetBounds(24, 480, 412, 26); chkPlugin.Enabled = PluginLink.Installed;
+        chkPlugin.Checked = pluginOn = PluginLink.IsOn(); chkPlugin.CheckedChanged += delegate { PluginSwitch(); }; Controls.Add(chkPlugin);
+        btn.Text = "Start"; btn.SetBounds(24, 520, 412, 48); btn.Click += delegate { if (run) Stop(); else Start(); }; Controls.Add(btn);
         FillDevices(); ApplyDb();
         bool cable = false;
         foreach (var o in outs) if (o.FriendlyName.IndexOf("Cable Input", StringComparison.OrdinalIgnoreCase) >= 0 || o.FriendlyName.IndexOf("OSP Noise Suppressor Input", StringComparison.OrdinalIgnoreCase) >= 0) cable = true;
@@ -411,8 +415,22 @@ class MainForm : Form
         if (den != null) den.MinGain = (float)Math.Pow(10, -trkDb.Value / 20.0);
     }
 
+    // Switch between "this app + virtual cable" and "the plugin inside Equalizer APO": only one of them may process the mic, or it is cleaned twice.
+    void PluginSwitch()
+    {
+        if (pluginBusy || chkPlugin.Checked == pluginOn) return;
+        bool want = chkPlugin.Checked; pluginBusy = true;
+        if (want && run) Stop();
+        lblStatus.ForeColor = Theme.Muted; lblStatus.Text = "Waiting for Windows permission...";
+        bool ok = PluginLink.Apply(want);
+        if (ok) { pluginOn = want; lblStatus.Text = want ? "Plugin on. Apps hear the cleaned PodMic after they reopen the mic." : "Plugin off."; holdStatusUntil = DateTime.UtcNow.AddSeconds(8); }
+        else { chkPlugin.Checked = pluginOn; lblStatus.ForeColor = Theme.Red; lblStatus.Text = "Switch cancelled or failed. Nothing changed."; holdStatusUntil = DateTime.UtcNow.AddSeconds(8); }
+        pluginBusy = false;
+    }
+
     void Start()
     {
+        if (pluginOn) { chkPlugin.Checked = false; if (pluginOn) return; }   // switching the plugin off asks for permission; stay stopped if refused
         if (cmbIn.SelectedIndex < 0 || cmbOut.SelectedIndex < 0) { lblStatus.Text = "No audio devices found."; return; }
         try
         {
@@ -533,11 +551,21 @@ class MainForm : Form
         if (phase != 0) LearnTick();
         if (lblRes.Visible && ++resTick % 12 == 0) Resources();
         Invalidate(new Rectangle(420, 30, 20, 20));
+        if (!run && pluginOn)
+        {   // plugin mode: show the plugin's own before / after levels
+            float pi, po; bool live = PluginLink.ReadLevels(out pi, out po);
+            plugIn = Math.Max(live ? pi : 0, plugIn * 0.8f); plugOut = Math.Max(live ? po : 0, plugOut * 0.8f);
+            barIn.Value = Meter(plugIn); barOut.Value = Meter(plugOut);
+            if (DateTime.UtcNow > holdStatusUntil) { lblStatus.ForeColor = Theme.Muted; lblStatus.Text = live ? "Plugin working · in " + Db(plugIn) + " · out " + Db(plugOut) : "Plugin on · waiting for an app to use the mic"; }
+            return;
+        }
         barIn.Value = Meter(lvlIn); barOut.Value = Meter(lvlOut);
         if (err != null) { string e = err; err = null; Stop(); lblStatus.ForeColor = Theme.Red; lblStatus.Text = "Stopped: " + e; return; }
         if (run && den != null && DateTime.UtcNow > holdStatusUntil) { lblStatus.ForeColor = Theme.Muted; lblStatus.Text = den.DeviceInfo + " · " + den.LastMs.ToString("F1") + " ms / 10 ms audio"; }
         else if (lblStatus.Text == "") lblStatus.Text = "Idle";
     }
+
+    static string Db(float peak) { return peak < 0.0005f ? "silent" : (20 * Math.Log10(peak)).ToString("F0") + " dB"; }
 
     static int Meter(float peak) { return peak < 0.0005f ? 0 : (int)Math.Max(0, Math.Min(100, 100 + 20 * Math.Log10(peak) * 100 / 60)); }
 }
