@@ -67,7 +67,7 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 ### Option A: download the app (no building)
 
 1. Install VB-Cable (step 1 below).
-2. Get `OSP-Noise-Suppressor-v1.1.0.zip` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and unzip it anywhere.
+2. Get `OSP-Noise-Suppressor-v1.2.0.zip` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and unzip it anywhere.
 3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
 4. Run `OSP-Noise-Suppressor.exe` and follow "Run it" below.
 
