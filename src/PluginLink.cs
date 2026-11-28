@@ -9,8 +9,18 @@ using System.Text;
 static class PluginLink
 {
     const string Cfg = @"C:\Program Files\EqualizerAPO\config\config.txt";
-    const string Plugin = @"C:\Program Files\Common Files\VST3\OSP Noise Suppressor.vst3\Contents\x86_64-win\OSP Noise Suppressor.vst3";
     const string Marker = "OSP Noise Suppressor.vst3";
+    const string Rel = @"OSP Noise Suppressor.vst3\Contents\x86_64-win\OSP Noise Suppressor.vst3";
+
+    // the installer puts the plugin in the app folder (vst3\); a hand-built one may sit in the shared VST3 folder
+    static string Plugin
+    {
+        get
+        {
+            string own = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "vst3", Rel);
+            return File.Exists(own) ? own : Path.Combine(@"C:\Program Files\Common Files\VST3", Rel);
+        }
+    }
 
     public static bool Installed { get { return File.Exists(Cfg) && File.Exists(Plugin); } }
 

@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -22,13 +23,15 @@ using Microsoft.Win32;
 //        Uninstall.exe /uninstall [/S]        remove the app (VB-Cable is shared with other programs, so it is left alone)
 static class Setup
 {
-    const string Version = "1.3.0", AppName = "OSP Noise Suppressor", Exe = "OSP-Noise-Suppressor.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OSPNoiseSuppressor";
+    const string Version = "1.4.0", AppName = "OSP Noise Suppressor", Exe = "OSP-Noise-Suppressor.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OSPNoiseSuppressor";
     const string VbUrl = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip", VbSha = "BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90", VbSetup = "VBCABLE_Setup_x64.exe", VbSetupSha = "734C35DFA6D98F48782A451633CEB471166EC70D60482FD89A1123D0EE3C4F41";
     static readonly string[][] Models =
     {   // file, url, pinned SHA-256 (same pins as the app itself)
         new[] { "nsnet2-20ms-48k-baseline.onnx", "https://raw.githubusercontent.com/microsoft/DNS-Challenge/v4dnschallenge_ICASSP2022/NSNet2-baseline/nsnet2-20ms-48k-baseline.onnx", "E7386855E8CB99B8B502EEDB891A243E8746C019B6D29327633E2344CA520453" },
         new[] { "nsnet2-20ms-baseline.onnx", "https://raw.githubusercontent.com/microsoft/DNS-Challenge/icassp2021-final/NSNet2-baseline/nsnet2-20ms-baseline.onnx", "88429B6253600BE840AB816F46F466811D20078142FB12BFF8CAFE2B27BD4CA9" },
     };
+    const string PluginDir = @"vst3\OSP Noise Suppressor.vst3\Contents\x86_64-win", PluginFile = "OSP Noise Suppressor.vst3", EqCfg = @"C:\Program Files\EqualizerAPO\config\config.txt";
+    public static string PluginNote;
     static readonly string[] Payload = { Exe, "NAudio.Core.dll", "NAudio.Wasapi.dll" };
     static string StartMenuLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); } }
     public static string VbNote;            // set when the optional VB-Cable step ran (success or why it didn't finish)
@@ -116,6 +119,19 @@ static class Setup
                 if (File.Exists(path)) File.Delete(path);
                 File.Move(tmp, path);
             }
+            progress("Adding the plugin...", 76);
+            try
+            {   // the VST3 plugin for Equalizer APO sits in the app folder with its own copy of the model; the app's switch turns it on
+                string pdir = Path.Combine(dir, PluginDir); Directory.CreateDirectory(pdir);
+                using (var rs = asm.GetManifestResourceStream("OSP-plugin.vst3"))
+                {
+                    if (rs == null) goto noPlugin;   // this installer was built without the plugin
+                    using (var fs = File.Create(Path.Combine(pdir, PluginFile))) rs.CopyTo(fs);
+                }
+                File.Copy(Path.Combine(dir, Models[0][0]), Path.Combine(pdir, Models[0][0]), true);
+            }
+            catch (IOException) { PluginNote = "The plugin was in use, so it was not updated: switch it off in the app and run the installer again."; }
+            noPlugin:
             progress("Adding shortcut...", 78);
             Type sh = Type.GetTypeFromProgID("WScript.Shell"); object shell = Activator.CreateInstance(sh);
             object lnk = sh.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { StartMenuLink });
@@ -194,9 +210,24 @@ static class Setup
         // delete only the files this installer wrote (plus the test log), never the whole folder
         var ours = new List<string>(Payload); foreach (var m in Models) { ours.Add(m[0]); ours.Add(m[0] + ".part"); } ours.Add("selftest.txt");
         foreach (string f in ours) try { File.Delete(Path.Combine(dir, f)); } catch { }
+        // the plugin: take our line out of Equalizer APO's config if it is still there (needs admin, so this is best effort), then remove the plugin files
+        string note = "";
+        try
+        {
+            if (File.Exists(EqCfg))
+            {
+                var keep = new List<string>(); bool hit = false;
+                foreach (string l in File.ReadAllLines(EqCfg)) { if (l.IndexOf(PluginFile, StringComparison.OrdinalIgnoreCase) >= 0 || l.Trim() == "# OSP Noise Suppressor") hit = true; else keep.Add(l); }
+                if (hit) File.WriteAllLines(EqCfg, keep.ToArray(), new UTF8Encoding(false));
+            }
+        }
+        catch { note = "\n\nThe plugin line is still in Equalizer APO's config: open " + AppName + " first and switch the plugin off, then uninstall."; }
+        string pd = Path.Combine(dir, PluginDir);
+        foreach (string f in new[] { PluginFile, Models[0][0] }) try { File.Delete(Path.Combine(pd, f)); } catch { }
+        for (string d = pd; d.Length > dir.Length; d = Path.GetDirectoryName(d)) try { Directory.Delete(d); } catch { break; }
         // this exe is the running Uninstall.exe, so a helper removes it afterwards, then the folder only if nothing else is in it
         Process.Start(new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 >nul & del /f /q \"" + Path.Combine(dir, "Uninstall.exe") + "\" & rd \"" + dir + "\"") { CreateNoWindow = true, UseShellExecute = false });
-        if (!silent) MessageBox.Show(AppName + " was removed.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (!silent) MessageBox.Show(AppName + " was removed." + note, AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
         return 0;
     }
 
@@ -218,7 +249,7 @@ class SetupForm : Form
         BackColor = Bg; ForeColor = Text_; Font = new Font("Segoe UI", 9f); DoubleBuffered = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         var title = new Label { Text = "OSP Noise Suppressor", Font = new Font("Segoe UI Semibold", 17f), ForeColor = Text_, BackColor = Bg, AutoSize = false }; title.SetBounds(24, 24, 412, 34); Controls.Add(title);
-        var sub = new Label { Text = "Version 1.3.0. AI noise suppression for your microphone, on your GPU.", ForeColor = Muted, BackColor = Bg, AutoSize = false }; sub.SetBounds(24, 60, 412, 20); Controls.Add(sub);
+        var sub = new Label { Text = "Version 1.4.0. AI noise suppression for your microphone, on your GPU.", ForeColor = Muted, BackColor = Bg, AutoSize = false }; sub.SetBounds(24, 60, 412, 20); Controls.Add(sub);
         path.Text = "Installs for your user only, to:\n" + dir; path.ForeColor = Muted; path.BackColor = Bg; path.SetBounds(24, 100, 412, 36); Controls.Add(path);
         var note = new Label { Text = "It downloads Microsoft's two noise-suppression models (about 35 MB) and checks them against known hashes.", ForeColor = Muted, BackColor = Bg, AutoSize = false }; note.SetBounds(24, 142, 412, 34); Controls.Add(note);
         var vbNote = new Label { ForeColor = Muted, BackColor = Bg, AutoSize = false }; vbNote.SetBounds(46, 214, 390, 34); Controls.Add(vbNote);
@@ -258,7 +289,7 @@ class SetupForm : Form
                 if (err == null)
                 {
                     done = true; go.Text = "Launch OSP Noise Suppressor";
-                    status.Text = "Installed. It is in your Start menu." + (Setup.VbNote != null ? " " + Setup.VbNote : "") + (Setup.NeedsRestart ? " Restart Windows to finish VB-Cable." : "");
+                    status.Text = "Installed. It is in your Start menu." + (Setup.VbNote != null ? " " + Setup.VbNote : "") + (Setup.PluginNote != null ? " " + Setup.PluginNote : "") + (Setup.NeedsRestart ? " Restart Windows to finish VB-Cable." : "");
                 }
                 else { go.Text = "Try again"; vb.Enabled = true; status.ForeColor = Red; status.Text = err; }
             });
