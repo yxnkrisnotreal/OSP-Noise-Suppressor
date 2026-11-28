@@ -5,13 +5,16 @@ click gate, and the room profile), packaged as a **VST3 effect**. The idea: a ho
 system-wide (for example a VST3-capable build of Equalizer APO) can then clean the mic for every app, **without a virtual
 audio driver of our own**.
 
-**Status: tested in a plain VST3 host, not yet in a system-wide one.** What is verified, with `build-test.bat`
-(`test\host_test.cpp`, a small host that loads the DLL like a real one would): loading, controller parameters, 48 kHz and
-44.1 kHz processing (about 30 dB of background-noise reduction, voice kept, worst block about 3.5 ms against a 10 ms audio
-period), state save and load, the learn flow, and the pass-through fallback when the model is missing.
-What is **not** verified: running inside Windows' audio service (`audiodg.exe`), which is where system-wide hosts run plugins.
-That service is restricted, and it is unknown whether it allows the GPU model to run there. The plugin's read-only **Status**
-parameter tells you: "Running on GPU", "Running on CPU" or "Model not loaded (audio passes through)".
+**Status: works inside Equalizer APO (VST3 community build 3.0.5) on Windows 11, on one PC and one microphone.** With the plugin
+on the microphone, a quiet-room reading dropped from about -57.7 dBFS to about -86.5 dBFS (roughly 29 dB), repeatably, and went
+back when the plugin line was removed from Equalizer APO's config. Speech level stayed about the same (-37.9 dBFS overall with the
+plugin off, -36.9 dBFS with it on, different utterances). No audio-service crash was logged. Also verified with `build-test.bat`
+(`test\host_test.cpp`, a small VST3 host): loading, parameters, 48 kHz and 44.1 kHz processing (worst block about 3.7 ms against a
+10 ms period), state save and load, the learn flow, and the pass-through fallback when the model is missing.
+
+**Not verified:** whether the model runs on the **GPU** inside Windows' audio service (`audiodg.exe`). That service showed no GPU
+counters while the plugin was working, so it has most likely fallen back to the **CPU** (the plugin tries the GPU first and falls
+back by design). Only that one community build of Equalizer APO was tried, with one microphone, and no voice-quality listening test.
 
 ## Build
 
@@ -34,7 +37,15 @@ build-test.bat
 2. Put `nsnet2-20ms-48k-baseline.onnx` (from Microsoft's DNS-Challenge repository; the plugin checks its SHA-256) **next to
    the `.vst3` file** or in `%ProgramData%\OSP Noise Suppressor\`. Windows' audio service can read both of those places, but not
    your user folder.
-3. Add the plugin to your microphone in the host. Check the **Status** parameter.
+3. Add the plugin to your microphone in the host. Check the **Status** parameter if the host shows it.
+
+For Equalizer APO (the VST3 community build, <https://sourceforge.net/projects/eqapo64-with-vst3-support/>, which is unsigned): run its Device Selector and tick **only** the microphone you want, then add this line to `C:\Program Files\EqualizerAPO\config\config.txt` (on its own line, with a newline before it):
+
+```
+VSTPlugin: Library "C:\Program Files\Common Files\VST3\OSP Noise Suppressor.vst3\Contents\x86_64-win\OSP Noise Suppressor.vst3"
+```
+
+Equalizer APO reloads the config by itself. Remove the line to turn the plugin off.
 
 ## Parameters
 
