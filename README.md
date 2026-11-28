@@ -167,7 +167,7 @@ Add `cpu` to test the CPU path, or a model file name to test the other model (`-
 
 ## 🧪 Experimental: VST3 plugin
 
-The `plugin\` folder holds the same noise suppression as a **VST3 effect**, so a host that applies VST3 plugins to your microphone system-wide can clean it for every app without a virtual audio driver. It was tried in the VST3 community build of Equalizer APO on one PC and one mic: background noise dropped about 29 dB and speech level stayed about the same. It most likely runs on the CPU there, not the GPU. It is not part of the releases; see [plugin/README.md](plugin/README.md) for the details and limits.
+The `plugin\` folder holds the same noise suppression as a **VST3 effect**, so a host that applies VST3 plugins to your microphone system-wide can clean it for every app without a virtual audio driver. It was tried in the VST3 community build of Equalizer APO on one PC and one mic: background noise dropped about 29 dB and speech level stayed about the same. The plugin ran on the GPU there (Equalizer APO runs plugins in its own helper process, not in the Windows audio service). It is not part of the releases; see [plugin/README.md](plugin/README.md) for the details and limits.
 
 ## ⚠️ Known limits
 

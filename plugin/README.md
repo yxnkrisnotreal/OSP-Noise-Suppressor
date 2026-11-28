@@ -12,9 +12,16 @@ plugin off, -36.9 dBFS with it on, different utterances). No audio-service crash
 (`test\host_test.cpp`, a small VST3 host): loading, parameters, 48 kHz and 44.1 kHz processing (worst block about 3.7 ms against a
 10 ms period), state save and load, the learn flow, and the pass-through fallback when the model is missing.
 
-**Not verified:** whether the model runs on the **GPU** inside Windows' audio service (`audiodg.exe`). That service showed no GPU
-counters while the plugin was working, so it has most likely fallen back to the **CPU** (the plugin tries the GPU first and falls
-back by design). Only that one community build of Equalizer APO was tried, with one microphone, and no voice-quality listening test.
+**It runs on the GPU.** The VST3 community build of Equalizer APO does not run plugins inside Windows' audio service
+(`audiodg.exe`): it starts a separate helper, `EqApoOutProcHost.exe`, in your own session, and that is where this plugin lives. A
+diagnostic log from the plugin showed all three adapters visible there and the GPU model loading successfully, and Windows' GPU
+counters for that helper showed 3D-engine work and about 89 MB of GPU memory on the **AMD Radeon RX 9070 XT** (peak about 11%
+utilization). (An earlier version of this file wrongly guessed CPU, because the GPU counters had been read for `audiodg.exe`.) The
+plugin still falls back to the CPU by design if the GPU cannot be used, for example on another host that does run it in a restricted
+service.
+
+**Not verified:** only that one community build of Equalizer APO was tried, with one microphone and one PC, and there has been no
+voice-quality listening test.
 
 ## Build
 
