@@ -4,7 +4,9 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
+using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
@@ -20,8 +22,8 @@ using Microsoft.Win32;
 //        Uninstall.exe /uninstall [/S]        remove the app (VB-Cable is shared with other programs, so it is left alone)
 static class Setup
 {
-    const string Version = "1.2.1", AppName = "OSP Noise Suppressor", Exe = "OSP-Noise-Suppressor.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OSPNoiseSuppressor";
-    const string VbUrl = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip", VbSha = "BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90", VbSetup = "VBCABLE_Setup_x64.exe";
+    const string Version = "1.2.2", AppName = "OSP Noise Suppressor", Exe = "OSP-Noise-Suppressor.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OSPNoiseSuppressor";
+    const string VbUrl = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip", VbSha = "BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90", VbSetup = "VBCABLE_Setup_x64.exe", VbSetupSha = "734C35DFA6D98F48782A451633CEB471166EC70D60482FD89A1123D0EE3C4F41";
     static readonly string[][] Models =
     {   // file, url, pinned SHA-256 (same pins as the app itself)
         new[] { "nsnet2-20ms-48k-baseline.onnx", "https://raw.githubusercontent.com/microsoft/DNS-Challenge/v4dnschallenge_ICASSP2022/NSNet2-baseline/nsnet2-20ms-48k-baseline.onnx", "E7386855E8CB99B8B502EEDB891A243E8746C019B6D29327633E2344CA520453" },
@@ -31,6 +33,22 @@ static class Setup
     static string StartMenuLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); } }
     public static string VbNote;            // set when the optional VB-Cable step ran (success or why it didn't finish)
     public static bool NeedsRestart;
+
+    // Authenticode check done by Windows itself (timestamp-aware, offline): does the signature match this exact file?
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct WtFile { public int cb; public string path; public IntPtr hFile, pSubject; }
+    [StructLayout(LayoutKind.Sequential)] struct WtData { public int cb; public IntPtr pPolicy, pSip; public int ui, revoke, choice; public IntPtr pFile; public int state; public IntPtr hState, pUrl; public int flags, uiCtx; public IntPtr pSigSettings; }
+    [DllImport("wintrust.dll", ExactSpelling = true)] static extern uint WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid action, ref WtData data);
+    static bool SignatureValid(string file)
+    {
+        var f = new WtFile { cb = Marshal.SizeOf(typeof(WtFile)), path = file }; IntPtr pf = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WtFile)));
+        try
+        {
+            Marshal.StructureToPtr(f, pf, false);
+            var d = new WtData { cb = Marshal.SizeOf(typeof(WtData)), ui = 2 /* none */, revoke = 0, choice = 1 /* file */, pFile = pf, flags = 0x10 /* cache-only URL retrieval: no network */ };
+            return WinVerifyTrust(IntPtr.Zero, new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE"), ref d) == 0;
+        }
+        finally { Marshal.FreeHGlobal(pf); }
+    }
 
     // VB-Cable registers this driver service (the .sys itself lives in the driver store, so its file can't be checked)
     public static bool VbCableInstalled { get { using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\VBAudioVACMME")) return k != null; } }
@@ -55,7 +73,8 @@ static class Setup
         if (uninstall) return Uninstall(silent, Path.GetDirectoryName(Application.ExecutablePath));
         if (vbCheck)
         {
-            string root, setup; string err = FetchVb(delegate(string s, int p) { }, out root, out setup);
+            string root, setup; List<FileStream> holds; string err = FetchVb(delegate(string s, int p) { }, out root, out setup, out holds);
+            foreach (var h in holds) h.Dispose();
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "vbcheck.txt"), err == null ? "OK " + setup : "FAIL " + err);
             if (root != null) try { Directory.Delete(root, true); } catch { }
             return err == null ? 0 : 1;
@@ -78,6 +97,14 @@ static class Setup
             var asm = Assembly.GetExecutingAssembly();
             foreach (string f in Payload)
                 using (var rs = asm.GetManifestResourceStream(f)) using (var fs = File.Create(Path.Combine(dir, f))) rs.CopyTo(fs);
+            progress("Registering...", 12);
+            string un = Path.Combine(dir, "Uninstall.exe"); File.Copy(Application.ExecutablePath, un, true); string target = Path.Combine(dir, Exe);   // written first, so a failed download still leaves a working uninstall entry
+            using (var k = Registry.CurrentUser.CreateSubKey(UnKey))
+            {
+                k.SetValue("DisplayName", AppName); k.SetValue("DisplayVersion", Version); k.SetValue("Publisher", "yxnkrisnotreal");
+                k.SetValue("InstallLocation", dir); k.SetValue("DisplayIcon", target); k.SetValue("UninstallString", "\"" + un + "\" /uninstall");
+                k.SetValue("URLInfoAbout", "https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor"); k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            }
             for (int i = 0; i < Models.Length; i++)
             {
                 string path = Path.Combine(dir, Models[i][0]); int baseP = 15 + i * 30;
@@ -92,18 +119,11 @@ static class Setup
             progress("Adding shortcut...", 78);
             Type sh = Type.GetTypeFromProgID("WScript.Shell"); object shell = Activator.CreateInstance(sh);
             object lnk = sh.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { StartMenuLink });
-            Type lt = lnk.GetType(); string target = Path.Combine(dir, Exe);
+            Type lt = lnk.GetType();
             lt.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { target });
             lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { dir });
             lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { target + ",0" });
             lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
-            string un = Path.Combine(dir, "Uninstall.exe"); File.Copy(Application.ExecutablePath, un, true);
-            using (var k = Registry.CurrentUser.CreateSubKey(UnKey))
-            {
-                k.SetValue("DisplayName", AppName); k.SetValue("DisplayVersion", Version); k.SetValue("Publisher", "yxnkrisnotreal");
-                k.SetValue("InstallLocation", dir); k.SetValue("DisplayIcon", target); k.SetValue("UninstallString", "\"" + un + "\" /uninstall");
-                k.SetValue("URLInfoAbout", "https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor"); k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-            }
             // the app is fully installed at this point; the virtual microphone is a bonus, so its problems are a note, not a failure
             if (vb) VbNote = InstallVb(progress);
             progress("Done.", 100); return null;
@@ -112,9 +132,9 @@ static class Setup
     }
 
     // Download VB-Audio's pack, check it, unpack it. Returns null on success (setup = path of its setup program), else a message. The caller deletes root.
-    static string FetchVb(Action<string, int> progress, out string root, out string setup)
+    static string FetchVb(Action<string, int> progress, out string root, out string setup, out List<FileStream> holds)
     {
-        setup = null; string folder = root = Path.Combine(Path.GetTempPath(), "OSP-VBCable-" + Guid.NewGuid().ToString("N"));
+        setup = null; holds = new List<FileStream>(); string folder = root = Path.Combine(Path.GetTempPath(), "OSP-VBCable-" + Guid.NewGuid().ToString("N"));
         try
         {
             Directory.CreateDirectory(folder); string zip = Path.Combine(folder, "pack.zip");
@@ -123,11 +143,12 @@ static class Setup
             string x = Path.Combine(folder, "x"); ZipFile.ExtractToDirectory(zip, x);
             setup = Path.Combine(x, VbSetup);
             if (!File.Exists(setup)) return "The VB-Cable pack did not contain its setup program.";
-            // the hash already pins the exact file; this also confirms who signed it (defence in depth)
-            var cert = new X509Certificate2(X509Certificate.CreateFromSignedFile(setup));
-            // IgnoreNotTimeValid: the certificate has since expired, but Windows accepts the signature because it was timestamped while valid
-            var chain = new X509Chain(); chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck; chain.ChainPolicy.VerificationFlags = X509VerificationFlags.IgnoreNotTimeValid;
-            if (!chain.Build(cert) || cert.Subject.IndexOf("BUREL VINCENT", StringComparison.OrdinalIgnoreCase) < 0) return "The VB-Cable setup program is not signed by VB-Audio, so it was not run.";
+            // Lock every unpacked file against writes and deletes until VB-Audio's setup has finished, then check the setup program:
+            // its own pinned hash, and a real Authenticode check by Windows. (Same-user programs can still drop a new file next to it;
+            // that cannot be fully closed without an elevated helper. The UAC prompt shows the publisher.)
+            foreach (string f in Directory.GetFiles(x, "*", SearchOption.AllDirectories)) holds.Add(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read));
+            if (Sha(setup) != VbSetupSha) return "The VB-Cable setup program did not match the known file, so it was not run.";
+            if (!SignatureValid(setup)) return "The VB-Cable setup program's signature did not verify, so it was not run.";
             return null;
         }
         catch (Exception e) { return e.InnerException != null ? e.InnerException.Message : e.Message; }
@@ -137,7 +158,8 @@ static class Setup
     {
         if (VbCableInstalled) return "VB-Cable was already installed.";
         progress("Getting VB-Cable from vb-audio.com...", 80);
-        string root, setup; string err = FetchVb(progress, out root, out setup);
+        string root, setup; List<FileStream> holds; string err = FetchVb(progress, out root, out setup, out holds);
+        bool exited = true;
         try
         {
             if (err != null) return "VB-Cable was not installed: " + err;
@@ -145,23 +167,35 @@ static class Setup
             try
             {
                 var p = Process.Start(new ProcessStartInfo(setup) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(setup) });   // its manifest asks for administrator rights
-                p.WaitForExit();
+                exited = p.WaitForExit(10 * 60 * 1000);   // VB-Audio's setup needs a click, so never wait forever
+                if (!exited) return "VB-Cable setup is still open. Finish it there, then restart Windows.";
             }
             catch (System.ComponentModel.Win32Exception e) { return e.NativeErrorCode == 1223 ? "VB-Cable setup was cancelled. You can install it later from https://vb-audio.com/Cable/." : "Could not start VB-Cable setup: " + e.Message; }
             if (!VbCableInstalled) return "VB-Cable setup did not finish. You can install it later from https://vb-audio.com/Cable/.";
             NeedsRestart = true; return "VB-Cable installed.";
         }
-        finally { if (root != null) try { Directory.Delete(root, true); } catch { } }
+        finally { if (exited) { foreach (var h in holds) h.Dispose(); if (root != null) try { Directory.Delete(root, true); } catch { } } }
     }
 
-    static int Uninstall(bool silent, string dir)
+    static int Uninstall(bool silent, string exeDir)
     {
+        // Only ever touch the folder this program installed into: it must be the registered install location and hold the app.
+        string loc = null; using (var k = Registry.CurrentUser.OpenSubKey(UnKey)) { if (k != null) loc = k.GetValue("InstallLocation") as string; }
+        string dir = Path.GetFullPath(exeDir).TrimEnd('\\');
+        if (loc == null || !string.Equals(Path.GetFullPath(loc).TrimEnd('\\'), dir, StringComparison.OrdinalIgnoreCase) || !File.Exists(Path.Combine(dir, Exe)))
+        {
+            if (!silent) MessageBox.Show("Nothing was removed. Run Uninstall from Settings, Apps, Installed apps (it must run from the install folder).", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 1;
+        }
         if (!silent && MessageBox.Show("Remove " + AppName + " from this PC?\n\n(VB-Cable, if you installed it, is left in place because other programs may use it.)", AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 1;
         foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Exe))) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
         try { if (File.Exists(StartMenuLink)) File.Delete(StartMenuLink); } catch { }
         Registry.CurrentUser.DeleteSubKeyTree(UnKey, false);
-        // this exe is the running Uninstall.exe, so a helper deletes the folder after it exits
-        Process.Start(new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 >nul & rd /s /q \"" + dir + "\"") { CreateNoWindow = true, UseShellExecute = false });
+        // delete only the files this installer wrote (plus the test log), never the whole folder
+        var ours = new List<string>(Payload); foreach (var m in Models) { ours.Add(m[0]); ours.Add(m[0] + ".part"); } ours.Add("selftest.txt");
+        foreach (string f in ours) try { File.Delete(Path.Combine(dir, f)); } catch { }
+        // this exe is the running Uninstall.exe, so a helper removes it afterwards, then the folder only if nothing else is in it
+        Process.Start(new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 >nul & del /f /q \"" + Path.Combine(dir, "Uninstall.exe") + "\" & rd \"" + dir + "\"") { CreateNoWindow = true, UseShellExecute = false });
         if (!silent) MessageBox.Show(AppName + " was removed.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
         return 0;
     }
@@ -176,7 +210,7 @@ class SetupForm : Form
 {
     static readonly Color Bg = Color.FromArgb(14, 15, 17), Panel = Color.FromArgb(24, 25, 28), Text_ = Color.FromArgb(233, 234, 236), Muted = Color.FromArgb(141, 144, 151), Red = Color.FromArgb(237, 28, 36);
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
-    readonly string dir; int pct; Label status = new Label(), path = new Label(); Button go = new Button(); CheckBox vb = new CheckBox(); bool done;
+    readonly string dir; int pct; Label status = new Label(), path = new Label(); Button go = new Button(); CheckBox vb = new CheckBox(); bool done, installing;
 
     public SetupForm(string dir)
     {
@@ -184,7 +218,7 @@ class SetupForm : Form
         BackColor = Bg; ForeColor = Text_; Font = new Font("Segoe UI", 9f); DoubleBuffered = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         var title = new Label { Text = "OSP Noise Suppressor", Font = new Font("Segoe UI Semibold", 17f), ForeColor = Text_, BackColor = Bg, AutoSize = false }; title.SetBounds(24, 24, 412, 34); Controls.Add(title);
-        var sub = new Label { Text = "Version 1.2.1. AI noise suppression for your microphone, on your GPU.", ForeColor = Muted, BackColor = Bg, AutoSize = false }; sub.SetBounds(24, 60, 412, 20); Controls.Add(sub);
+        var sub = new Label { Text = "Version 1.2.2. AI noise suppression for your microphone, on your GPU.", ForeColor = Muted, BackColor = Bg, AutoSize = false }; sub.SetBounds(24, 60, 412, 20); Controls.Add(sub);
         path.Text = "Installs for your user only, to:\n" + dir; path.ForeColor = Muted; path.BackColor = Bg; path.SetBounds(24, 100, 412, 36); Controls.Add(path);
         var note = new Label { Text = "It downloads Microsoft's two noise-suppression models (about 35 MB) and checks them against known hashes.", ForeColor = Muted, BackColor = Bg, AutoSize = false }; note.SetBounds(24, 142, 412, 34); Controls.Add(note);
         var vbNote = new Label { ForeColor = Muted, BackColor = Bg, AutoSize = false }; vbNote.SetBounds(46, 214, 390, 34); Controls.Add(vbNote);
@@ -199,6 +233,10 @@ class SetupForm : Form
         go.Click += delegate { if (done) { Process.Start(Path.Combine(dir, "OSP-Noise-Suppressor.exe")); Close(); } else Run(); }; Controls.Add(go);
     }
 
+    protected override void OnFormClosing(FormClosingEventArgs e) { if (installing) { e.Cancel = true; return; } base.OnFormClosing(e); }   // closing mid-install would leave a half-installed app
+
+    void Post(Action a) { try { if (IsHandleCreated) BeginInvoke(a); } catch { } }
+
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); int on = 1, col = 0x110F0E; DwmSetWindowAttribute(Handle, 20, ref on, 4); DwmSetWindowAttribute(Handle, 35, ref col, 4); }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -210,13 +248,13 @@ class SetupForm : Form
 
     void Run()
     {
-        go.Enabled = false; vb.Enabled = false; go.Text = "Installing..."; bool wantVb = vb.Visible && vb.Checked;
+        installing = true; go.Enabled = false; vb.Enabled = false; go.Text = "Installing..."; bool wantVb = vb.Visible && vb.Checked;
         var t = new Thread(delegate()
         {
-            string err = Setup.Install(dir, wantVb, delegate(string s, int p) { BeginInvoke((Action)delegate { status.Text = s; pct = p; Invalidate(new Rectangle(0, 284, Width, 14)); }); });
-            BeginInvoke((Action)delegate
+            string err = Setup.Install(dir, wantVb, delegate(string s, int p) { Post(delegate { status.Text = s; pct = p; Invalidate(new Rectangle(0, 284, Width, 14)); }); });
+            Post(delegate
             {
-                go.Enabled = true;
+                installing = false; go.Enabled = true;
                 if (err == null)
                 {
                     done = true; go.Text = "Launch OSP Noise Suppressor";

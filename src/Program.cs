@@ -310,6 +310,9 @@ class MainForm : Form
     TimeSpan cpuPrev; DateTime tPrev = DateTime.UtcNow; int resTick;
     List<MMDevice> ins = new List<MMDevice>(), outs = new List<MMDevice>();
     WasapiCapture cap; WasapiOut render; BufferedWaveProvider capBuf, renBuf;
+    // Everything one run of the audio thread uses, so a worker that is slow to stop (GPU stall) can never touch the next run's objects.
+    class RunCtx { public volatile bool Stop; public volatile bool DisposeOnExit; public Denoiser Den; public ClickGate Gate; public BufferedWaveProvider CapBuf, RenBuf; public int Channels; }
+    RunCtx ctx;
     Denoiser den; Thread worker; volatile bool run;
     volatile float lvlIn, lvlOut; volatile string err;
     System.Windows.Forms.Timer ui = new System.Windows.Forms.Timer();
@@ -425,8 +428,9 @@ class MainForm : Form
             render = new WasapiOut(dev, AudioClientShareMode.Shared, true, 30);
             render.Init(new SampleToWaveProvider(o));
             err = null; run = true;
+            ctx = new RunCtx { Den = den, Gate = gate, CapBuf = capBuf, RenBuf = renBuf, Channels = cap.WaveFormat.Channels };
             worker = new Thread(Work) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
-            worker.Start(); cap.StartRecording(); render.Play();
+            worker.Start(ctx); cap.StartRecording(); render.Play();
             btn.Text = "Stop"; cmbIn.Enabled = cmbOut.Enabled = chkCpu.Enabled = false;
         }
         catch (Exception e) { Stop(); lblStatus.ForeColor = Theme.Red; lblStatus.Text = "Start failed: " + e.Message; }
@@ -435,8 +439,10 @@ class MainForm : Form
     void Stop()
     {
         run = false; phase = 0; btnLearn.On = false; btnLearn.Text = "Learn my environment";
-        bool stopped = true;
+        bool stopped = true; var old = ctx; ctx = null;
+        if (old != null) old.Stop = true;
         if (worker != null) { stopped = worker.Join(3000); worker = null; }
+        if (!stopped && old != null) old.DisposeOnExit = true;   // a stalled worker frees its own model when it finally returns
         try { if (cap != null) cap.StopRecording(); } catch { }
         try { if (render != null) render.Stop(); } catch { }
         if (cap != null) cap.Dispose(); if (render != null) render.Dispose(); cap = null; render = null;
@@ -445,16 +451,17 @@ class MainForm : Form
         lvlIn = lvlOut = 0;
     }
 
-    void Work()
+    void Work(object arg)
     {
+        var c = (RunCtx)arg; var den = c.Den; var gate = c.Gate;   // locals shadow the form's fields on purpose
         try
         {
-            ISampleProvider src = capBuf.ToSampleProvider();
-            if (cap.WaveFormat.Channels == 2) src = new StereoToMonoSampleProvider(src);
-            else if (cap.WaveFormat.Channels > 2) throw new Exception("Microphone has more than 2 channels.");
+            ISampleProvider src = c.CapBuf.ToSampleProvider();
+            if (c.Channels == 2) src = new StereoToMonoSampleProvider(src);
+            else if (c.Channels > 2) throw new Exception("Microphone has more than 2 channels.");
             src = new WdlResamplingSampleProvider(src, den.Rate);
             float[] buf = new float[1600], gbuf = new float[1600], outb = new float[3200]; byte[] bytes = new byte[3200 * 4];
-            while (run)
+            while (!c.Stop)
             {
                 int n = src.Read(buf, 0, buf.Length);
                 if (n == 0) { Thread.Sleep(3); continue; }
@@ -464,11 +471,12 @@ class MainForm : Form
                 float[] send = chkBypass.Checked ? buf : outb; int cnt = chkBypass.Checked ? n : m;
                 if (chkBypass.Checked) { float[] tmp = new float[n]; Array.Copy(buf, tmp, n); send = tmp; }
                 Buffer.BlockCopy(send, 0, bytes, 0, cnt * 4);
-                renBuf.AddSamples(bytes, 0, cnt * 4);
+                c.RenBuf.AddSamples(bytes, 0, cnt * 4);
                 lvlIn = Peak(buf, n); lvlOut = Peak(send, cnt);
             }
         }
-        catch (Exception e) { err = e.Message; run = false; }
+        catch (Exception e) { if (c == ctx) { err = e.Message; run = false; } }
+        finally { if (c.DisposeOnExit) c.Den.Dispose(); }
     }
 
     static float Peak(float[] x, int n) { float p = 0; for (int i = 0; i < n; i++) p = Math.Max(p, Math.Abs(x[i])); return p; }

@@ -66,19 +66,19 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 
 ### Option A: installer (easiest)
 
-1. Download `OSP-Noise-Suppressor-Setup-v1.2.1.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
+1. Download `OSP-Noise-Suppressor-Setup-v1.2.2.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
 2. Leave **Also install VB-Cable** ticked (it is shown only if VB-Cable is not already installed) and click **Install**. The app installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\OSP Noise Suppressor`, the two Microsoft models are downloaded and verified, and a Start menu shortcut is added.
 3. If you ticked VB-Cable, the installer downloads VB-Audio's official pack from vb-audio.com, checks its SHA-256 and publisher, then opens **VB-Audio's own setup**. It asks for administrator rights, and you click **Install Driver** there. Restart Windows afterwards so the virtual microphone appears.
 4. Open **OSP Noise Suppressor** from the Start menu and follow "Run it" below.
 
 If the VB-Cable step fails or you cancel it, the app is still installed, and you can install VB-Cable yourself from [vb-audio.com/Cable](https://vb-audio.com/Cable/). VB-Cable is made by VB-Audio and is not part of this project; see [its licence](https://vb-audio.com/Services/licensing.htm).
 
-To remove the app, use Settings, Apps, Installed apps, **OSP Noise Suppressor**, Uninstall. It deletes the folder, shortcut and registry entry, and leaves VB-Cable alone because other programs may use it. For scripted installs, run `Setup.exe /S` (silent; add `/VBCABLE` to include VB-Cable) with an optional `/D=C:\some folder` as the last argument.
+To remove the app, use Settings, Apps, Installed apps, **OSP Noise Suppressor**, Uninstall. It deletes the files it installed, the shortcut and the registry entry (and the folder only if nothing else is in it), and leaves VB-Cable alone because other programs may use it. For scripted installs, run `Setup.exe /S` (silent; add `/VBCABLE` to include VB-Cable, though VB-Audio's own window still appears and needs a click) with an optional `/D=C:\some folder` as the last argument.
 
 ### Option A2: portable zip
 
 1. Install VB-Cable (step 1 below).
-2. Get `OSP-Noise-Suppressor-v1.2.1.zip` from the Releases page and unzip it anywhere.
+2. Get `OSP-Noise-Suppressor-v1.2.2.zip` from the Releases page and unzip it anywhere.
 3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
 4. Run `OSP-Noise-Suppressor.exe` and follow "Run it" below.
 
@@ -164,6 +164,10 @@ Add `cpu` to test the CPU path, or a model file name to test the other model (`-
 | Noise is still audible | Raise the slider to 50 to 60 dB. |
 | Want to know if the GPU is really used | Click **Resources** while running, or open Task Manager, Performance, GPU. |
 | `build.bat` fails while downloading | Check your internet connection, delete the `build` folder and run it again. |
+
+## 🧪 Experimental: VST3 plugin
+
+The `plugin\` folder holds the same noise suppression as a **VST3 effect**, the idea being that a host that applies VST3 plugins to your microphone system-wide could clean it for every app without a virtual audio driver. It passes its own test host (about 30 dB of noise reduction, 3.7 ms worst block, state saving, learning, pass-through fallback) but has **not been tried inside Windows' audio service**, where such hosts run plugins, so it is not part of the releases. See [plugin/README.md](plugin/README.md).
 
 ## ⚠️ Known limits
 
