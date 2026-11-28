@@ -1,0 +1,4 @@
+build/
+*.onnx
+*.pfx
+selftest.txt
