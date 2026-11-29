@@ -161,6 +161,8 @@ public:
 		learningRoom = false;
 		if (roomSum.empty () || roomFrames < 100) return false;
 		std::vector<float> p (Bins); for (int k = 0; k < Bins; k++) p[k] = (float)(roomSum[k] / roomFrames);
+		std::vector<float> old = roomProfile ();   // same as the app: keep the loudest of every lesson
+		if ((int)old.size () == Bins) for (int k = 0; k < Bins; k++) p[k] = std::max (p[k], old[k]);
 		roomSum.clear (); setRoomProfile (p); return true;
 	}
 	// voice profile ("learn my voice"): average speech spectrum while you talk. While the model hears speech, those bins keep a minimum gain,

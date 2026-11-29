@@ -120,6 +120,7 @@ int main (int argc, char** argv)
 {
 	std::string dllPath = argc > 1 ? argv[1] : "OSP Noise Suppressor.vst3";
 	g_log = fopen ("host_test.txt", "w");
+	{ char cwd[MAX_PATH]; GetCurrentDirectoryA (MAX_PATH, cwd); SetEnvironmentVariableA ("LOCALAPPDATA", cwd); DeleteFileA ("OSP Noise Suppressor\\room.profile"); }   // the learn step writes room.profile: keep it out of the user's real one
 	HMODULE dll = LoadLibraryA (dllPath.c_str ()); CHECK (dll != nullptr, "load %s", dllPath.c_str ()); if (!dll) return 2;
 	typedef bool (PLUGIN_API * InitDll) (); InitDll init = (InitDll)GetProcAddress (dll, "InitDll"); if (init) init ();
 
@@ -151,7 +152,9 @@ int main (int argc, char** argv)
 		int64 sz = 0; ms.seek (0, IBStream::kIBSeekEnd, &sz); ms.seek (0, IBStream::kIBSeekSet, nullptr);
 		CHECK (b.comp->setState (&ms) == kResultOk, "setState on a new instance (%lld bytes)", (long long)sz);
 		ms.seek (0, IBStream::kIBSeekSet, nullptr); CHECK (b.ctrl->setComponentState (&ms) == kResultOk, "controller reads the same state");
-		CHECK (std::fabs (b.ctrl->getParamNormalized (100) - 1.0) < 1e-6 && b.ctrl->getParamNormalized (102) > 0.5, "restored parameter values");
+		// a live (or left-over) app control block overrides these switches by design, so only check them when no such block exists on this machine
+		HANDLE live = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorControl"); if (live) CloseHandle (live);
+		CHECK (live || (std::fabs (b.ctrl->getParamNormalized (100) - 1.0) < 1e-6 && b.ctrl->getParamNormalized (102) > 0.5), live ? "restored parameter values (skipped: app control block present)" : "restored parameter values");
 		MemoryStream bad; bad.write ((void*)"xxxx", 4, nullptr); bad.seek (0, IBStream::kIBSeekSet, nullptr); CHECK (b.comp->setState (&bad) == kResultFalse, "rejects a corrupt state");
 		a.destroy (); b.destroy ();
 	}
@@ -180,6 +183,7 @@ int main (int argc, char** argv)
 			CHECK ((res & 2) != 0, "learn: voice profile learned (result bits %u)", res);
 		}
 		CHECK (gotLearnOff, "learn: the Learn switch returned to off");
+		{ WIN32_FILE_ATTRIBUTE_DATA fa; CHECK (GetFileAttributesExA ("OSP Noise Suppressor\\room.profile", GetFileExInfoStandard, &fa) && fa.nFileSizeLow == 513 * 4, "learn: room.profile written for the app (513 floats)"); }
 		{   // the learned profile and key tuning must survive a state save/load into a fresh instance
 			MemoryStream ms; p.comp->getState (&ms); int64 sz = 0; ms.seek (0, IBStream::kIBSeekEnd, &sz); ms.seek (0, IBStream::kIBSeekSet, nullptr);
 			CHECK (sz > 513 * 4, "state now carries the room profile (%lld bytes)", (long long)sz);

@@ -245,7 +245,7 @@ private:
 		left -= n; if (left > 0) return;
 		if (phase == 1)
 		{   // quiet -> room profile, then 6 s of talking for the voice profile
-			if (den.finishRoomLearning ()) { den.useRoom = true; learnResult |= 1; send (out, kRoom, 1.0); }
+			if (den.finishRoomLearning ()) { den.useRoom = true; learnResult |= 1; send (out, kRoom, 1.0); saveRoomFile (den.roomProfile ()); }
 			den.startVoiceLearning (); phase = 2; left = (int64)(6 * rate);
 		}
 		else if (phase == 2)
@@ -258,6 +258,14 @@ private:
 			if (gate.finishLearning ()) { keySens = gate.keySens; keyHold = gate.keyHoldMs; keys = true; learnResult |= 4; send (out, kKeys, 1.0); }
 			phase = 0; send (out, kLearn, 0.0);
 		}
+	}
+	// the app keeps the room profile in %LOCALAPPDATA%\OSP Noise Suppressor\room.profile (513 floats); write the extended one back so the app loads it
+	static void saveRoomFile (const std::vector<float>& p)
+	{
+		wchar_t dir[MAX_PATH]; if (p.size () != osp::Denoiser::Bins || !GetEnvironmentVariableW (L"LOCALAPPDATA", dir, MAX_PATH)) return;
+		std::wstring d = std::wstring (dir) + L"\\OSP Noise Suppressor"; CreateDirectoryW (d.c_str (), nullptr);
+		HANDLE h = CreateFileW ((d + L"\\room.profile").c_str (), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (h == INVALID_HANDLE_VALUE) return;
+		DWORD w; WriteFile (h, p.data (), (DWORD)(p.size () * sizeof (float)), &w, nullptr); CloseHandle (h);
 	}
 	static void send (IParameterChanges* out, ParamID id, ParamValue v)
 	{

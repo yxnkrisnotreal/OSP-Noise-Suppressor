@@ -103,7 +103,9 @@ class Denoiser : IDisposable
         {
             if (roomSum == null || roomFrames < 100) { ok = false; return "Could not learn the room."; }
             var prof = new float[bins]; for (int k = 0; k < bins; k++) prof[k] = (float)(roomSum[k] / roomFrames);
-            roomProf = prof; roomSum = null; ok = true; return "Room learned.";
+            bool grew = roomProf != null && roomProf.Length == bins;
+            if (grew) for (int k = 0; k < bins; k++) prof[k] = Math.Max(prof[k], roomProf[k]);   // keep the loudest of every lesson: each Learn adds more distractions
+            roomProf = prof; roomSum = null; ok = true; return grew ? "Room profile extended." : "Room learned.";
         }
     }
 
