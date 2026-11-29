@@ -140,7 +140,7 @@ public:
 		mono.resize (n);
 		for (int i = 0; i < n; i++) { float s = 0; for (int c = 0; c < chIn; c++) s += in.channelBuffers32[c][i]; mono[i] = s / chIn; }
 		x48.clear (); if (rate == 48000.0) x48.assign (mono.begin (), mono.end ()); else toModel.run (mono.data (), n, x48);
-		gate.on = mouse || keys; gate.keyboard = keys;
+		gate.on = mouse || keys; gate.keyboard = keys; gate.talking = den.speech ();
 		if (!x48.empty ()) { gate.process (x48.data (), (int)x48.size ()); den.push (x48.data (), (int)x48.size ()); }
 		int avail = den.available (); y48.resize (avail); den.drain (y48.data (), avail);
 		if (rate == 48000.0) host.insert (host.end (), y48.begin (), y48.end ()); else fromModel.run (y48.data (), avail, host);

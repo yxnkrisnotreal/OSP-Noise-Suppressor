@@ -23,7 +23,7 @@ namespace osp
 // Fast (0.5 ms) vs slow (150 ms) envelope of the first difference; a 2 ms lookahead lets the mute land before the peak.
 struct ClickGate
 {
-	bool on = true, keyboard = false, learning = false;
+	bool on = true, keyboard = false, learning = false, talking = false;   // talking: the denoiser hears speech now (set before each block), learning skips events near it
 	float sensitivity = 8.f, keySens = 6.f; int keyHoldMs = 30;
 
 	explicit ClickGate (int rate = 48000) : rate (rate)
@@ -37,18 +37,20 @@ struct ClickGate
 	// needs >= 4 clear key presses, else leaves the settings alone
 	bool finishLearning (std::string* msg = nullptr)
 	{
-		learning = false; inEv = false;
-		std::vector<float> p = peaks, d = durs; peaks.clear (); durs.clear ();
-		if (p.size () < 4) { if (msg) *msg = "heard only " + std::to_string (p.size ()) + " presses"; return false; }
+		learning = false; inEv = false; vet (false);
+		std::vector<float> p = peaks, d = durs; peaks.clear (); durs.clear (); vet (true);
+		if (p.size () < 4) { if (msg) *msg = "heard only " + std::to_string (p.size ()) + " presses away from speech"; return false; }
 		std::sort (p.begin (), p.end ()); std::sort (d.begin (), d.end ());
-		setKeyboard (std::min (10.f, std::max (5.f, 0.7f * p[p.size () / 4])), (int)std::min (60.f, std::max (10.f, 1.2f * d[d.size () / 2])));
+		setKeyboard (std::min (10.f, std::max (7.f, 0.7f * p[p.size () / 4])), (int)std::min (60.f, std::max (10.f, 1.2f * d[d.size () / 2])));   // below 7 vowel onsets trigger it
 		return true;
 	}
 
 	void process (float* x, int n)
 	{
+		if (!pt.empty ()) vet (talking || !learning);
 		for (int i = 0; i < n; i++)
 		{
+			now++; quiet = talking ? 0 : quiet + 1;
 			float v = x[i], d = std::fabs (v - prev); prev = v;
 			fast += af * (d - fast);
 			if (learning) track (fast / std::max (slow, 0.0015f));
@@ -67,11 +69,20 @@ private:
 	{
 		if (!inEv) { if (r > 2.5f) { inEv = true; evPeak = r; evLen = 0; } return; }
 		evPeak = std::max (evPeak, r); evLen++;
-		if (r < 1.5f) { inEv = false; if (evPeak >= 5.f) { peaks.push_back (evPeak); durs.push_back (evLen * 1000.f / rate); } }
+		if (r < 1.5f) { inEv = false; if (evPeak >= 5.f && quiet >= rate * 3 / 10) { pk.push_back (evPeak); pd.push_back (evLen * 1000.f / rate); pt.push_back (now); } }
+	}
+	// plosives and word starts look like key presses: an event only counts if nobody talked 0.3 s before and after it.
+	// drop: speech came (or learning ended), forget the waiting events; else keep the ones that stayed clear of speech for 0.3 s
+	void vet (bool drop)
+	{
+		if (drop) { pk.clear (); pd.clear (); pt.clear (); return; }
+		size_t i = 0; while (i < pt.size () && now - pt[i] >= rate * 3 / 10) { peaks.push_back (pk[i]); durs.push_back (pd[i]); i++; }
+		pk.erase (pk.begin (), pk.begin () + i); pd.erase (pd.begin (), pd.begin () + i); pt.erase (pt.begin (), pt.begin () + i);
 	}
 	int rate, di = 0, holdLen = 0, holdKeys = 0, hold = 0, evLen = 0; bool inEv = false;
 	float af, asl, down, up, prev = 0.f, fast = 0.f, slow = 0.01f, g = 1.f, evPeak = 0.f;
-	std::vector<float> delay, peaks, durs;
+	int64_t now = 0, quiet = 0;
+	std::vector<float> delay, peaks, durs, pk, pd; std::vector<int64_t> pt;
 };
 
 // ---- SHA-256 of a file (CNG), to refuse a swapped or damaged model ---------------------------------------------------------
@@ -129,6 +140,7 @@ public:
 		catch (std::exception const& e) { return e.what (); }
 	}
 	bool isReady () const { return ready; }
+	bool speech () const { return hold > 0; }   // the model heard speech in the last ~150 ms
 	void close () noexcept { ready = false; try { binding = nullptr; outTensor = nullptr; if (session) { session.Close (); session = nullptr; } } catch (...) {} }
 
 	void reset ()

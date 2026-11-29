@@ -92,6 +92,26 @@ struct Plugin
 
 static double rms (const std::vector<float>& x, size_t a, size_t b) { double s = 0; for (size_t i = a; i < b; i++) s += (double)x[i] * x[i]; return std::sqrt (s / (b - a)); }
 
+// words of a voice-like signal from sample a to b: syllables of harmonics with random phases (a real voice is not a sawtooth), gaps between words,
+// optionally a plosive (short decaying noise burst) before some syllables
+static void talk (std::vector<float>& x, size_t a, size_t b, std::mt19937& rng, bool plosives)
+{
+	std::uniform_real_distribution<float> u (0.f, 1.f); size_t i = a;
+	while (i < b)
+	{
+		if (plosives && u (rng) < 0.4f) { float amp = 0.05f + 0.1f * u (rng); for (int k = 0; k < 288 && i + k < b; k++) x[i + k] += amp * (2 * u (rng) - 1) * std::exp (-k / 96.f); i += 1100; }
+		float amp = 0.03f + 0.07f * u (rng), f0 = 110.f + 40.f * u (rng), ph[32]; for (float& p : ph) p = 6.2831853f * u (rng);
+		int len = (int)(48000 * (0.15f + 0.1f * u (rng)));
+		for (int k = 0; k < len && i + k < b; k++)
+		{
+			double t = k / 48000.0, e = std::min (1.0, std::min (k / 720.0, (len - k) / 1440.0)), v = 0;
+			for (int h = 1; h < 32 && h * f0 < 3500; h++) v += std::sin (6.2831853 * f0 * h * t + ph[h]) / h;
+			x[i + k] += (float)(amp * e * v);
+		}
+		i += len + (size_t)(48000 * (u (rng) < 0.1f ? 0.8f : 0.06f + 0.24f * u (rng)));   // now and then a pause between sentences
+	}
+}
+
 // 6 s: 0.1 uniform noise, plus a voice-like tone from 2 s to 4 s. Returns in/out and measured numbers.
 static void noiseTest (HMODULE dll, double rate, const char* label)
 {
@@ -225,7 +245,44 @@ int main (int argc, char** argv)
 				double ref = 0.002 * 0.002 / 3 * 480, med = got == 513 ? 10 * std::log10 (mid[mid.size () / 2] / ref) : 99, p95 = got == 513 ? 10 * std::log10 (mid[mid.size () * 95 / 100] / ref) : 99;
 				CHECK (std::fabs (med) < 2.0 && p95 < 3.0, "one-step learn: room profile matches the real room level (median %+.1f dB, 95th percentile %+.1f dB)", med, p95);
 			}
-			p.destroy (); UnmapViewOfFile (c); CloseHandle (cm);
+			auto keyState = [] (Plugin& pl, float& s, int32& h)
+			{   // state: version, 4 doubles, profile length + floats, key ratio, key mute ms
+				MemoryStream ms; pl.comp->getState (&ms); ms.seek (0, IBStream::kIBSeekSet, nullptr); int32 ver = 0, len = 0; double d4[4];
+				ms.read (&ver, 4, nullptr); ms.read (d4, 32, nullptr); ms.read (&len, 4, nullptr); ms.seek (4LL * len, IBStream::kIBSeekCur, nullptr); ms.read (&s, 4, nullptr); ms.read (&h, 4, nullptr);
+			};
+			float ks = 0.f; int32 kh = 0; keyState (p, ks, kh);
+			CHECK (ks >= 7.f && ks <= 10.f, "one-step learn: learned key ratio %.1f (mute %d ms) stays at or above 7, where word starts do not trigger it", ks, kh);
+			p.destroy ();
+			{   // talking (with plosives) but no typing for the whole 90 s: speech must not teach the keyboard gate or switch it on
+				Plugin q; q.create (dll, 48000); std::mt19937 r2 (8); std::vector<float> x (N), y (N); for (auto& f : x) f = u (r2);
+				for (int seg = 0; seg < 3; seg++) talk (x, 48000 * (10 + seg * 25), 48000 * (22 + seg * 25), r2, true);
+				bool keysOn = false; Changes st; st.set (104, 1.0);
+				for (size_t pos = 0; pos + 480 <= N; pos += 480)
+				{
+					Changes outc; q.run (&x[pos], &y[pos], 480, pos == 4800 ? &st : nullptr, &outc);
+					for (auto& e : outc.qs) if (e.id == 102 && !e.pts.empty () && e.pts.back ().second > 0.5) keysOn = true;
+				}
+				unsigned r = 0; HANDLE lv = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorLevels");
+				if (lv) { const unsigned* v = (const unsigned*)MapViewOfFile (lv, FILE_MAP_READ, 0, 0, 20); if (v) { r = v[4]; UnmapViewOfFile (v); } CloseHandle (lv); }
+				CHECK (!keysOn && (r & 4) == 0 && (r & 2) != 0, "one-step learn while only talking: voice learned, keyboard gate not learned and left off (result bits %u)", r);
+				if (r & 4) keyState (q, ks, kh);   // it did learn keys from speech: judge the speech below with those (worst) settings
+				q.destroy ();
+			}
+			{   // speech only through the plugin with the learned key settings on vs off: no 10 ms block of a word may lose more than 10 dB
+				std::mt19937 r3 (9); size_t M = 48000 * 20; std::vector<float> x (M), on (M), off (M); for (auto& f : x) f = u (r3);
+				talk (x, 48000, M - 48000, r3, false);
+				for (int pass = 0; pass < 2; pass++)
+				{
+					c[1] = pass == 0 ? (1 | 2) : 1; cf[2] = ks; c[3] = (unsigned)kh;   // mouse (+ keyboard on the first pass) with the learned values, as the app sends them
+					Plugin q; q.create (dll, 48000); std::vector<float>& y = pass == 0 ? on : off;
+					for (size_t pos = 0; pos + 480 <= M; pos += 480) q.run (&x[pos], &y[pos], 480);
+					q.destroy ();
+				}
+				int words = 0, cut = 0;
+				for (size_t pos = 48000; pos + 480 <= M; pos += 480) { double b = rms (off, pos, pos + 480), a = rms (on, pos, pos + 480); if (b > 0.003) { words++; if (a < b * 0.316) cut++; } }
+				CHECK (words > 200 && cut * 50 <= words, "speech-only audio is not muted by the learned key settings (ratio %.1f, mute %d ms: %d of %d speech blocks lose > 10 dB)", ks, kh, cut, words);
+			}
+			UnmapViewOfFile (c); CloseHandle (cm);
 		}
 	}
 

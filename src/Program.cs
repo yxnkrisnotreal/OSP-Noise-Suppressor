@@ -107,6 +107,9 @@ static class Program
             var ng = new ClickGate(sr); ng.Learning = true; ng.On = false; var nz = new float[sr * 8]; for (int i = 0; i < nz.Length; i++) nz[i] = (float)((rnd.NextDouble() - 0.5) * 0.02);
             ng.Process(nz, nz.Length); bool noiseOk; string noiseMsg = ng.FinishLearning(out noiseOk); learnPass = learnPass && !noiseOk;
             File.AppendAllText(log, "learn with no typing: " + noiseMsg + (noiseOk ? " FAIL" : " PASS") + "\n");
+            // learn must ignore transients while the denoiser hears speech (plosives and word starts are not key presses)
+            var tg = new ClickGate(sr); tg.Learning = true; tg.On = false; tg.Talking = true; tg.Process((float[])ts.Clone(), ts.Length); bool talkOk; string talkMsg = tg.FinishLearning(out talkOk); learnPass = learnPass && !talkOk;
+            File.AppendAllText(log, "learn while talking: " + talkMsg + (talkOk ? " FAIL" : " PASS") + "\n");
             // room profile: steady hum + hiss. Profile learned from the hum alone, then judged on hum + a voice-like tone.
             var rd = new Denoiser(model, gpu); rd.MinGain = 0.03f;
             Func<int, bool, float[]> roomSig = (secs, withVoice) =>
@@ -618,7 +621,7 @@ class MainForm : Form
             {
                 int n = src.Read(buf, 0, buf.Length);
                 if (n == 0) { Thread.Sleep(3); continue; }
-                gate.On = chkClick.Checked || chkKeys.Checked; gate.Keyboard = chkKeys.Checked; Array.Copy(buf, gbuf, n); gate.Process(gbuf, n);   // bypass still hears the raw mic
+                gate.On = chkClick.Checked || chkKeys.Checked; gate.Keyboard = chkKeys.Checked; gate.Talking = den.Speech; Array.Copy(buf, gbuf, n); gate.Process(gbuf, n);   // bypass still hears the raw mic
                 den.Push(gbuf, n);
                 int m = den.Drain(outb);
                 float[] send = chkBypass.Checked ? buf : outb; int cnt = chkBypass.Checked ? n : m;

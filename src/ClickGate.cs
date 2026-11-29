@@ -15,6 +15,7 @@ class ClickGate
     public float KeySens = 6f;                           // keyboard mode trigger ratio (Learn changes it)
     public int KeyHoldMs = 30;                           // keyboard mode mute length (Learn changes it)
     public volatile bool Learning;
+    public bool Talking;                                 // the denoiser hears speech now (set by the host before each block): Learn skips events near it
     readonly int rate;
     readonly float[] delay; int di;
     readonly float af, asl, down, up; readonly int holdLen;
@@ -22,6 +23,9 @@ class ClickGate
     float prev, fast, slow = 0.01f, g = 1f; int hold;
     readonly List<float> peaks = new List<float>(), durs = new List<float>();
     bool inEv; float evPeak; int evLen;
+    // plosives and word starts look like key presses: an event only counts if nobody talked 0.3 s before and after it
+    readonly List<float> pk = new List<float>(), pd = new List<float>(); readonly List<long> pt = new List<long>();
+    long now; long quiet;
 
     public ClickGate(int rate)
     {
@@ -40,10 +44,10 @@ class ClickGate
     {
         Learning = false;
         float[] p, d;
-        lock (peaks) { p = peaks.ToArray(); d = durs.ToArray(); peaks.Clear(); durs.Clear(); inEv = false; }
-        if (p.Length < 4) { ok = false; return "Keyboard: heard only " + p.Length + " presses, unchanged."; }
+        lock (peaks) { Vet(false); p = peaks.ToArray(); d = durs.ToArray(); peaks.Clear(); durs.Clear(); Vet(true); inEv = false; }
+        if (p.Length < 4) { ok = false; return "Keyboard: heard only " + p.Length + " presses away from speech, unchanged."; }
         Array.Sort(p); Array.Sort(d);
-        float sens = Math.Min(10f, Math.Max(5f, 0.7f * p[p.Length / 4]));      // a bit under the quieter presses
+        float sens = Math.Min(10f, Math.Max(7f, 0.7f * p[p.Length / 4]));      // a bit under the quieter presses; below 7 vowel onsets trigger it
         int ms = (int)Math.Min(60f, Math.Max(10f, 1.2f * d[d.Length / 2]));      // a bit over the typical ring time
         SetKeyboard(sens, ms); ok = true;
         return string.Format("Keyboard learned from {0} presses (ratio {1:F1}, mute {2} ms).", p.Length, sens, ms);
@@ -52,8 +56,11 @@ class ClickGate
     // In place. Output lags input by the lookahead (constant, also when Off).
     public void Process(float[] x, int n)
     {
+        bool talking = Talking;
+        if (pt.Count > 0) lock (peaks) Vet(talking || !Learning);
         for (int i = 0; i < n; i++)
         {
+            now++; quiet = talking ? 0 : quiet + 1;
             float v = x[i], d = Math.Abs(v - prev); prev = v;
             fast += af * (d - fast);
             if (Learning) Track(fast / Math.Max(slow, 0.0015f));
@@ -75,7 +82,15 @@ class ClickGate
         if (r < 1.5f)
         {
             inEv = false;
-            if (evPeak >= 5f) lock (peaks) { peaks.Add(evPeak); durs.Add(evLen * 1000f / rate); }   // room noise and voice wobble stay below ~4-5
+            if (evPeak >= 5f && quiet >= rate * 3 / 10) lock (peaks) { pk.Add(evPeak); pd.Add(evLen * 1000f / rate); pt.Add(now); }   // room noise and voice wobble stay below ~4-5
         }
+    }
+
+    // drop: speech came (or learning ended), forget the waiting events; else keep the ones that stayed clear of speech for 0.3 s. Call under lock (peaks).
+    void Vet(bool drop)
+    {
+        if (drop) { pk.Clear(); pd.Clear(); pt.Clear(); return; }
+        int i = 0; while (i < pt.Count && now - pt[i] >= rate * 3 / 10) { peaks.Add(pk[i]); durs.Add(pd[i]); i++; }
+        pk.RemoveRange(0, i); pd.RemoveRange(0, i); pt.RemoveRange(0, i);
     }
 }

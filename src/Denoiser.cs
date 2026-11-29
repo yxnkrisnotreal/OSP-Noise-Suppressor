@@ -39,6 +39,7 @@ class Denoiser : IDisposable
     readonly float[] gs, gm, band;                              // per-bin smoothed gain (fast up, slow down) and this hop's model gain
     int hold;                                             // hops left in which speech still counts as present (about 150 ms)
     public bool HasVoice { get { return voice != null; } }
+    public bool Speech { get { return hold > 0; } }       // the model heard speech in the last ~150 ms
     public float[] VoiceProfile { get { return voice; } set { if (value == null) { voice = null; voiceSum = 0; } else if (value.Length == bins) { float t = 0; foreach (float v in value) t += v; voice = value; voiceSum = t; } } }
     public volatile float MinGain = 0.03f;                // max suppression, linear
     public double LastMs;                                 // last model run time

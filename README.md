@@ -66,7 +66,7 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 
 ### Option A: installer (easiest)
 
-1. Download `OSP-Noise-Suppressor-Setup-v1.6.4.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
+1. Download `OSP-Noise-Suppressor-Setup-v1.6.5.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
 2. Leave **Also install VB-Cable** ticked (it is shown only if VB-Cable is not already installed) and click **Install**. The app installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\OSP Noise Suppressor`, the two Microsoft models are downloaded and verified, and a Start menu shortcut is added.
 3. If you ticked VB-Cable, the installer downloads VB-Audio's official pack from vb-audio.com, checks its SHA-256 and publisher, then opens **VB-Audio's own setup**. It asks for administrator rights, and you click **Install Driver** there. Restart Windows afterwards so the virtual microphone appears.
 4. Open **OSP Noise Suppressor** from the Start menu and follow "Run it" below.
@@ -78,7 +78,7 @@ To remove the app, use Settings, Apps, Installed apps, **OSP Noise Suppressor**,
 ### Option A2: portable zip
 
 1. Install VB-Cable (step 1 below).
-2. Get `OSP-Noise-Suppressor-v1.6.4.zip` from the Releases page and unzip it anywhere.
+2. Get `OSP-Noise-Suppressor-v1.6.5.zip` from the Releases page and unzip it anywhere.
 3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
 4. Run `OSP-Noise-Suppressor.exe` and follow "Run it" below.
 
@@ -121,7 +121,7 @@ Click **Stop** when you are done. Leave the window open while you use the virtua
 | **Mute keyboard clicks** | Off by default. Turn it on while you type. It is more sensitive and mutes longer than the mouse setting, so it can clip your voice if you talk while typing. |
 | **Bypass** | Sends the raw mic through, clicks and all, so you can compare. |
 | **Use CPU instead of GPU** | Runs the model on the processor. Only needed if the GPU path fails. Set it before you click Start. |
-| **Learn my environment** | Press **Start** first. Step 1: stay quiet for 5 seconds. Step 2: type and click like you normally do for 8 seconds, without talking. It then turns on **Use my room profile** and, if it heard at least 4 clear key presses, **Mute keyboard clicks**. If step 2 hears too few key presses, only the keyboard setting is left unchanged. |
+| **Learn my environment** | Press **Start** first. Step 1: stay quiet for 5 seconds. Step 2: type and click like you normally do for 8 seconds, without talking. It then turns on **Use my room profile** and, if it heard at least 4 clear key presses, typed while you are not talking, **Mute keyboard clicks**. If step 2 hears too few key presses, only the keyboard setting is left unchanged. |
 | **Use my room profile** | Greyed out until you have learned your environment. Turn it off to hear the difference. The profile lives in memory only, so it is gone when you close the app. |
 | **Resources** | Shows CPU %, GPU % and RAM for this app. |
 
