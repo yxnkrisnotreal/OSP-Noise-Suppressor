@@ -103,9 +103,11 @@ class Denoiser : IDisposable
         lock (roomLock)
         {
             if (roomSum == null || roomFrames < 100) { ok = false; return "Could not learn the room."; }
-            var prof = new float[bins]; for (int k = 0; k < bins; k++) prof[k] = (float)(roomSum[k] / roomFrames);
+            // geometric mean x e^0.5772 (= the mean for steady noise): a few loud hops (key presses, word starts) barely move it
+            var prof = new float[bins]; for (int k = 0; k < bins; k++) prof[k] = (float)(Math.Exp(roomSum[k] / roomFrames) * 1.781);
             bool grew = roomProf != null && roomProf.Length == bins;
-            if (grew) for (int k = 0; k < bins; k++) prof[k] = Math.Max(prof[k], roomProf[k]);   // keep the loudest of every lesson: each Learn adds more distractions
+            // average with the earlier lessons, not max: a max only ever grows, and an inflated profile eats quiet speech at word starts and tails
+            if (grew) for (int k = 0; k < bins; k++) prof[k] = 0.5f * (prof[k] + roomProf[k]);
             roomProf = prof; roomSum = null; ok = true; return grew ? "Room profile extended." : "Room learned.";
         }
     }
@@ -124,7 +126,7 @@ class Denoiser : IDisposable
             if (!(mx > 0)) { ok = false; voiceAcc = null; return "Could not learn your voice (the mic sent silence)."; }   // else v / mx = NaN gains
             for (int k = 0; k < bins; k++) v[k] = k < 2 ? 0f : (float)Math.Sqrt(v[k] / mx);   // relative shape, compressed so quiet consonants count too
             bool grew = voice != null && voice.Length == bins;
-            if (grew) for (int k = 0; k < bins; k++) v[k] = Math.Max(v[k], voice[k]);   // like the room: each lesson adds to what was learned
+            if (grew) for (int k = 0; k < bins; k++) v[k] = 0.5f * (v[k] + voice[k]);   // like the room: averaged with what was learned (a max flattens the shape and lets noise through while you talk)
             VoiceProfile = v; voiceAcc = null; ok = true; return grew ? "Voice extended." : "Voice learned.";
         }
     }
@@ -196,14 +198,14 @@ class Denoiser : IDisposable
             if (LearningRoom && LearningFree)
             {
                 float tot = 0; for (int k = 0; k < bins; k++) tot += re[k] * re[k] + im[k] * im[k];
-                take = !speech && (freeEma <= 0 || tot <= 3f * freeEma);
-                if (!speech) freeEma = freeEma <= 0 ? tot : freeEma + 0.02f * (tot - freeEma);
+                take = !speech && score <= 0.20f && (freeEma <= 0 || tot <= 3f * freeEma);   // score 0.2..0.5 is quiet speech (it counts for the voice), not room
+                if (take) freeEma = freeEma <= 0 ? tot : freeEma + 0.02f * (tot - freeEma);   // only room hops move the level: key presses or missed speech must not lift it and let more in
             }
             for (int k = 0; k < bins; k++)
             {
                 float g = gm[k];
                 float pin = re[k] * re[k] + im[k] * im[k];
-                if (LearningRoom && take) lock (roomLock) { if (roomSum != null) { roomSum[k] += pin; if (k == 0) roomFrames++; } }
+                if (LearningRoom && take) lock (roomLock) { if (roomSum != null) { roomSum[k] += Math.Log(Math.Max(pin, 1e-12f)); if (k == 0) roomFrames++; } }
                 if (speech && vn != null) g = Math.Max(g, 0.45f * vn[k]);   // keep your voice's bins open while you are talking
                 // personal pass: subtract this room's steady noise from what the model left (over-subtraction 1.2, floor -10 dB); not while you talk, it eats quiet speech
                 if (useRoom && !speech) g *= (float)Math.Sqrt(Math.Max(0.1, 1.0 - 1.2 * prof[k] / Math.Max(pin, 1e-12f)));

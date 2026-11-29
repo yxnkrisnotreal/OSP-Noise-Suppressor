@@ -219,6 +219,12 @@ int main (int argc, char** argv)
 			if (h) { const unsigned* v = (const unsigned*)MapViewOfFile (h, FILE_MAP_READ, 0, 0, 20); if (v) { res = v[4]; UnmapViewOfFile (v); } CloseHandle (h); }
 			CHECK (gotRoom && gotOff, "one-step learn: finished and switched room profile on");
 			CHECK (res == 7, "one-step learn: room, voice and keyboard all learned together (result bits %u)", res);
+			{   // speech and key thuds must not leak into the room profile: uniform +-0.002 noise is 0.002^2/3 * 480 per bin (Hann^2 window sum)
+				std::vector<float> rp (513); FILE* f = fopen ("OSP Noise Suppressor\\room.profile", "rb"); size_t got = f ? fread (rp.data (), 4, 513, f) : 0; if (f) fclose (f);
+				std::vector<float> mid (rp.begin () + 4, rp.begin () + 400); std::sort (mid.begin (), mid.end ());
+				double ref = 0.002 * 0.002 / 3 * 480, med = got == 513 ? 10 * std::log10 (mid[mid.size () / 2] / ref) : 99, p95 = got == 513 ? 10 * std::log10 (mid[mid.size () * 95 / 100] / ref) : 99;
+				CHECK (std::fabs (med) < 2.0 && p95 < 3.0, "one-step learn: room profile matches the real room level (median %+.1f dB, 95th percentile %+.1f dB)", med, p95);
+			}
 			p.destroy (); UnmapViewOfFile (c); CloseHandle (cm);
 		}
 	}

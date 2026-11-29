@@ -160,9 +160,10 @@ public:
 	{
 		learningRoom = false; learningFree = false;
 		if (roomSum.empty () || roomFrames < 100) return false;
-		std::vector<float> p (Bins); for (int k = 0; k < Bins; k++) p[k] = (float)(roomSum[k] / roomFrames);
-		std::vector<float> old = roomProfile ();   // same as the app: keep the loudest of every lesson
-		if ((int)old.size () == Bins) for (int k = 0; k < Bins; k++) p[k] = std::max (p[k], old[k]);
+		// geometric mean x e^0.5772 (= the mean for steady noise): a few loud hops (key presses, word starts) barely move it
+		std::vector<float> p (Bins); for (int k = 0; k < Bins; k++) p[k] = (float)(std::exp (roomSum[k] / roomFrames) * 1.781);
+		std::vector<float> old = roomProfile ();   // same as the app: average with the earlier lessons (a max only grows and eats quiet speech)
+		if ((int)old.size () == Bins) for (int k = 0; k < Bins; k++) p[k] = 0.5f * (p[k] + old[k]);
 		roomSum.clear (); setRoomProfile (p); return true;
 	}
 	// voice profile ("learn my voice"): average speech spectrum while you talk. While the model hears speech, those bins keep a minimum gain,
@@ -176,7 +177,7 @@ public:
 		for (int k = 0; k < Bins; k++) { double a = 0; int n = 0; for (int j = std::max (0, k - 1); j <= std::min (Bins - 1, k + 1); j++) { a += voiceAcc[j]; n++; } v[k] = (float)(a / n / voiceW); mx = std::max (mx, v[k]); }
 		if (!(mx > 0)) { voiceAcc.clear (); return false; }   // the mic sent silence: same as the app, nothing learned
 		for (int k = 0; k < Bins; k++) v[k] = k < 2 ? 0.f : std::sqrt (v[k] / mx);
-		if (hasVoice && (int)voice.size () == Bins) for (int k = 0; k < Bins; k++) v[k] = std::max (v[k], voice[k]);   // each lesson adds to what was learned
+		if (hasVoice && (int)voice.size () == Bins) for (int k = 0; k < Bins; k++) v[k] = 0.5f * (v[k] + voice[k]);   // averaged with what was learned (a max flattens the shape)
 		voiceAcc.clear (); setVoiceProfile (v); return true;
 	}
 	std::vector<float> voiceProfile () const { return voice; }   // audio thread only
@@ -266,14 +267,14 @@ private:
 		if (learningRoom && learningFree)
 		{
 			float tot = 0.f; for (int k = 0; k < Bins; k++) tot += re[k] * re[k] + im[k] * im[k];
-			take = !speech && (freeEma <= 0.f || tot <= 3.f * freeEma);
-			if (!speech) freeEma = freeEma <= 0.f ? tot : freeEma + 0.02f * (tot - freeEma);
+			take = !speech && score <= 0.20f && (freeEma <= 0.f || tot <= 3.f * freeEma);   // score 0.2..0.5 is quiet speech (it counts for the voice), not room
+			if (take) freeEma = freeEma <= 0.f ? tot : freeEma + 0.02f * (tot - freeEma);   // only room hops move the level: key presses or missed speech must not lift it
 		}
 		for (int k = 0; k < Bins; k++)
 		{
 			float g = modelOk ? std::min (1.f, gains[k]) : 1.f;
 			float pin = re[k] * re[k] + im[k] * im[k];
-			if (learningRoom && take && !roomSum.empty ()) { roomSum[k] += pin; if (k == 0) roomFrames++; }
+			if (learningRoom && take && !roomSum.empty ()) { roomSum[k] += std::log (std::max (pin, 1e-12f)); if (k == 0) roomFrames++; }
 			if (wt > 0.f) voiceAcc[k] += wt * pin;
 			if (speech && hasVoice) g = std::max (g, 0.45f * voice[k]);   // keep your voice's bins open while you are talking
 			if (useProf && !speech) g *= (float)std::sqrt (std::max (0.1, 1.0 - 1.2 * roomProf[k] / std::max (pin, 1e-12f)));   // not while you talk: it eats quiet speech
