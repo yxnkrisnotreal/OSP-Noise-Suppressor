@@ -100,7 +100,7 @@ public:
 	static constexpr int Win = 960, Hop = 512, Fft = 1024, Bins = 513, History = 64, Delay = Win - Hop;
 	static constexpr const char* ModelSha = "E7386855E8CB99B8B502EEDB891A243E8746C019B6D29327633E2344CA520453";   // nsnet2-20ms-48k-baseline.onnx
 
-	float minGain = 0.03f; bool useRoom = true, learningRoom = false, learningVoice = false, onGpu = false; double lastMs = 0;
+	float minGain = 0.03f; bool useRoom = true, learningRoom = false, learningFree = false, learningVoice = false, onGpu = false; double lastMs = 0;
 
 	Denoiser () : frame (Win, 0.f), ola (Win, 0.f), feat ((size_t)History * Bins, -12.f), re (Bins), im (Bins), w (Win), gains (Bins), gs (Bins, 0.f), voice (Bins, 0.f), shape { 1, History, Bins } {}
 
@@ -155,10 +155,10 @@ public:
 	}
 
 	// room profile: mean input power per bin while the room is quiet; subtracted from what the model leaves behind
-	void startRoomLearning () { roomSum.assign (Bins, 0.0); roomFrames = 0; learningRoom = true; }
+	void startRoomLearning (bool free = false) { roomSum.assign (Bins, 0.0); roomFrames = 0; freeEma = 0.f; learningFree = free; learningRoom = true; }
 	bool finishRoomLearning ()
 	{
-		learningRoom = false;
+		learningRoom = false; learningFree = false;
 		if (roomSum.empty () || roomFrames < 100) return false;
 		std::vector<float> p (Bins); for (int k = 0; k < Bins; k++) p[k] = (float)(roomSum[k] / roomFrames);
 		std::vector<float> old = roomProfile ();   // same as the app: keep the loudest of every lesson
@@ -260,11 +260,18 @@ private:
 		if (score > 0.50f) hold = 14; else if (hold > 0) hold--;
 		bool speech = hold > 0; float rho = speech ? 0.92f : 0.70f;
 		float wt = (learningVoice && !voiceAcc.empty () && score > 0.20f) ? score - 0.20f : 0.f; voiceW += wt;   // every hop counts in proportion to how sure the model is that it hears speech
+		bool take = true;   // free (90 s) mode: room noise = hops with no speech and no sudden spike
+		if (learningRoom && learningFree)
+		{
+			float tot = 0.f; for (int k = 0; k < Bins; k++) tot += re[k] * re[k] + im[k] * im[k];
+			take = !speech && (freeEma <= 0.f || tot <= 3.f * freeEma);
+			if (!speech) freeEma = freeEma <= 0.f ? tot : freeEma + 0.02f * (tot - freeEma);
+		}
 		for (int k = 0; k < Bins; k++)
 		{
 			float g = modelOk ? std::min (1.f, gains[k]) : 1.f;
 			float pin = re[k] * re[k] + im[k] * im[k];
-			if (learningRoom && !roomSum.empty ()) { roomSum[k] += pin; if (k == 0) roomFrames++; }
+			if (learningRoom && take && !roomSum.empty ()) { roomSum[k] += pin; if (k == 0) roomFrames++; }
 			if (wt > 0.f) voiceAcc[k] += wt * pin;
 			if (speech && hasVoice) g = std::max (g, 0.45f * voice[k]);   // keep your voice's bins open while you are talking
 			if (useProf && !speech) g *= (float)std::sqrt (std::max (0.1, 1.0 - 1.2 * roomProf[k] / std::max (pin, 1e-12f)));   // not while you talk: it eats quiet speech
@@ -284,6 +291,7 @@ private:
 
 	std::vector<float> frame, ola, feat, re, im, w, gains, gs, voice, outQ; size_t outHead = 0;
 	float prof[2][Bins] = {}; std::atomic<int> profIdx { -1 }; std::mutex profMx;   // room profile double buffer
+	float freeEma = 0.f;   // free (90 s) learning: running level of the non-speech hops
 	std::vector<double> roomSum, voiceAcc; int roomFrames = 0, pend = 0, hold = 0; double voiceW = 0.0; bool ready = false, hasVoice = false; float voiceSum = 0.f;
 	std::vector<int64_t> shape;
 	winrt::hstring inName, outName;

@@ -192,6 +192,36 @@ int main (int argc, char** argv)
 		p.destroy ();
 	}
 
+	{   // the app's "one 90 s step": room, voice and keys learned together while everything happens at once (needs the test's own control block)
+		HANDLE live = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorControl");
+		if (live) { CloseHandle (live); LOG ("skip  one-step learn (an app control block already exists)\n"); }
+		else
+		{
+			HANDLE cm = CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 2084 + 513 * 4, L"Local\\OSPNoiseSuppressorControl");
+			unsigned* c = (unsigned*)MapViewOfFile (cm, FILE_MAP_WRITE, 0, 0, 2084 + 513 * 4);
+			float* cf = (float*)c; cf[0] = 30.f; c[1] = 1 | 8; cf[2] = 6.f; c[3] = 30; c[6] = 0x4F535031;   // reduce 30 dB, mouse + one-step learning on
+			Plugin p; p.create (dll, 48000); std::mt19937 rng (5); std::uniform_real_distribution<float> u (-0.002f, 0.002f); double lp = 0;
+			size_t N = 48000 * 95; std::vector<float> in (N), out (N); for (auto& f : in) f = u (rng);
+			for (int seg = 0; seg < 3; seg++) for (size_t i = 48000 * (10 + seg * 25); i < 48000 * (22 + seg * 25); i++)
+			{   // three bursts of "speech" in the middle of steady room noise
+				double t = (double)i / 48000.0, env = 0.5 + 0.5 * std::sin (2 * 3.14159265 * 3.0 * t), v = 0; for (int h = 1; h <= 21; h++) v += std::sin (2 * 3.14159265 * 140.0 * h * t) / h;
+				in[i] += (float)(0.05 * env * v);
+			}
+			for (int k = 0; k < 20; k++) for (int i = 0; i < 1440; i++) { lp = 0.6 * lp + (u (rng) * 500); size_t pos = 48000 * 5 + (size_t)k * 192000 + i; if (pos < N) in[pos] += (float)(0.15 * lp * std::exp (-i / 576.0)); }
+			bool gotRoom = false, gotOff = false; Changes start; start.set (104, 1.0);
+			for (size_t pos = 0; pos + 480 <= N; pos += 480)
+			{
+				Changes outc; p.run (&in[pos], &out[pos], 480, pos == 4800 ? &start : nullptr, &outc);
+				for (auto& q : outc.qs) { double v = q.pts.empty () ? -1 : q.pts.back ().second; if (q.id == 103 && v > 0.5) gotRoom = true; if (q.id == 104 && v < 0.5) gotOff = true; }
+			}
+			unsigned res = 0; HANDLE h = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorLevels");
+			if (h) { const unsigned* v = (const unsigned*)MapViewOfFile (h, FILE_MAP_READ, 0, 0, 20); if (v) { res = v[4]; UnmapViewOfFile (v); } CloseHandle (h); }
+			CHECK (gotRoom && gotOff, "one-step learn: finished and switched room profile on");
+			CHECK (res == 7, "one-step learn: room, voice and keyboard all learned together (result bits %u)", res);
+			p.destroy (); UnmapViewOfFile (c); CloseHandle (cm);
+		}
+	}
+
 	if (!dll) return 2;
 	typedef bool (PLUGIN_API * ExitDll) (); ExitDll ex = (ExitDll)GetProcAddress (dll, "ExitDll"); if (ex) ex ();
 	LOG ("\n%s (%d failure%s)\n", failures ? "FAIL" : "ALL PASSED", failures, failures == 1 ? "" : "s");

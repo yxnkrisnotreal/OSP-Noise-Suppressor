@@ -197,7 +197,7 @@ private:
 		}
 		if (ctl->magic != kCtlMagic) return;
 		float red = ctl->reduceDb; if (std::isfinite (red) && red != seenReduce) { seenReduce = red; setReduction ((std::min (60.f, std::max (6.f, red)) - 6.0) / 54.0); }
-		uint32_t fl = ctl->flags; if (fl != seenFlags) { seenFlags = fl; mouse = fl & 1; keys = fl & 2; den.useRoom = fl & 4; }
+		uint32_t fl = ctl->flags; if (fl != seenFlags) { seenFlags = fl; mouse = fl & 1; keys = fl & 2; den.useRoom = fl & 4; freeLearn = fl & 8; }
 		float ks = ctl->keySens; int32_t kh = ctl->keyHold;
 		if (std::isfinite (ks) && (ks != seenSens || kh != seenHold)) { seenSens = ks; seenHold = kh; keySens = std::min (10.f, std::max (5.f, ks)); keyHold = std::min (60, std::max (10, (int)kh)); applyKeys (); }
 		uint32_t ps = ctl->profileSeq;
@@ -215,7 +215,7 @@ private:
 			if (ok && den.isReady ()) den.setVoiceProfile (v);
 		}
 		uint32_t ls = ctl->learnSeq;
-		if (ls != seenLearn) { seenLearn = ls; if (phase == 0 && den.isReady ()) { learnResult = 0; den.startRoomLearning (); phase = 1; left = (int64)(5 * rate); } }
+		if (ls != seenLearn) { seenLearn = ls; if (phase == 0 && den.isReady ()) beginLearn (); }
 	}
 	uint32 primeSamples () const { return (uint32)std::ceil ((osp::Denoiser::Hop + 64) * rate / 48000.0); }   // output FIFO head start: one hop plus margin
 	void setReduction (double norm) { reductionDb = 6.0 + 54.0 * std::min (1.0, std::max (0.0, norm)); den.minGain = (float)std::pow (10.0, -reductionDb / 20.0); }
@@ -233,17 +233,31 @@ private:
 				case kMouse: mouse = v > 0.5; break;
 				case kKeys: keys = v > 0.5; break;
 				case kRoom: den.useRoom = v > 0.5; break;
-				case kLearn: if (v > 0.5 && phase == 0 && den.isReady ()) { learnResult = 0; den.startRoomLearning (); phase = 1; left = (int64)(5 * rate); } break;
+				case kLearn: if (v > 0.5 && phase == 0 && den.isReady ()) beginLearn (); break;
 			}
 		}
 	}
 
 	// 5 s quiet (room profile) then 8 s typing (keyboard gate), like the app's "Learn my environment"
+	// the app's "one 90 s step" switch (flag bit 8) learns room, voice and keyboard all at once; otherwise the three short steps
+	void beginLearn ()
+	{
+		learnResult = 0;
+		if (freeLearn) { den.startRoomLearning (true); den.startVoiceLearning (); gate.learning = true; phase = 4; left = (int64)(90 * rate); }
+		else { den.startRoomLearning (); phase = 1; left = (int64)(5 * rate); }
+	}
 	void learnTick (int n, IParameterChanges* out)
 	{
 		if (phase == 0) return;
 		left -= n; if (left > 0) return;
-		if (phase == 1)
+		if (phase == 4)
+		{
+			if (den.finishRoomLearning ()) { den.useRoom = true; learnResult |= 1; send (out, kRoom, 1.0); saveRoomFile (den.roomProfile ()); }
+			if (den.finishVoiceLearning ()) learnResult |= 2;
+			if (gate.finishLearning ()) { keySens = gate.keySens; keyHold = gate.keyHoldMs; keys = true; learnResult |= 4; send (out, kKeys, 1.0); }
+			phase = 0; send (out, kLearn, 0.0);
+		}
+		else if (phase == 1)
 		{   // quiet -> room profile, then 6 s of talking for the voice profile
 			if (den.finishRoomLearning ()) { den.useRoom = true; learnResult |= 1; send (out, kRoom, 1.0); saveRoomFile (den.roomProfile ()); }
 			den.startVoiceLearning (); phase = 2; left = (int64)(6 * rate);
@@ -274,7 +288,7 @@ private:
 
 	osp::Denoiser den; osp::ClickGate gate { 48000 }; Lin toModel, fromModel;
 	std::vector<float> mono, x48, y48, host; size_t head = 0;
-	double rate = 48000.0, reductionDb = 30.0; bool mouse = true, keys = false, tried = false, statusSent = false; std::string loadError;
+	double rate = 48000.0, reductionDb = 30.0; bool mouse = true, keys = false, freeLearn = false, tried = false, statusSent = false; std::string loadError;
 	float keySens = 6.f; int32 keyHold = 30; int phase = 0; int64 left = 0;
 };
 

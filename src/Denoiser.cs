@@ -28,7 +28,8 @@ class Denoiser : IDisposable
     // noise the model lets through is subtracted per bin, tailored to this room. Not a retrained network.
     readonly object roomLock = new object();
     double[] roomSum; int roomFrames; float[] roomProf;
-    public volatile bool LearningRoom;
+    public volatile bool LearningRoom, LearningFree;   // LearningFree: 90 s "learn everything" mode, only quiet non-speech hops count for the room
+    float freeEma;
     public volatile bool UseRoom = true;
     public bool HasRoom { get { return roomProf != null; } }
     public float[] RoomProfile { get { return roomProf; } set { if (value == null || value.Length == bins) roomProf = value; } }   // lets the UI keep it across Stop/Start
@@ -93,12 +94,12 @@ class Denoiser : IDisposable
         Reset();
     }
 
-    public void StartRoomLearning() { lock (roomLock) { roomSum = new double[bins]; roomFrames = 0; } LearningRoom = true; }
+    public void StartRoomLearning(bool free = false) { lock (roomLock) { roomSum = new double[bins]; roomFrames = 0; freeEma = 0; } LearningFree = free; LearningRoom = true; }
 
     // At least 1 s of frames needed. The profile is the mean input power per bin.
     public string FinishRoomLearning(out bool ok)
     {
-        LearningRoom = false;
+        LearningRoom = false; LearningFree = false;
         lock (roomLock)
         {
             if (roomSum == null || roomFrames < 100) { ok = false; return "Could not learn the room."; }
@@ -189,11 +190,18 @@ class Denoiser : IDisposable
             bool speech = hold > 0; float rho = speech ? 0.92f : 0.70f;
             // while learning, every hop counts in proportion to how sure the model is that it hears speech (nothing below 0.2)
             if (LearningVoice && score > 0.20f) lock (roomLock) { if (voiceAcc != null) { float wt = score - 0.20f; for (int k = 0; k < bins; k++) voiceAcc[k] += wt * (re[k] * re[k] + im[k] * im[k]); voiceW += wt; } }
+            bool take = true;   // free mode: room noise = hops with no speech and no sudden spike (a key press is far louder than the running level)
+            if (LearningRoom && LearningFree)
+            {
+                float tot = 0; for (int k = 0; k < bins; k++) tot += re[k] * re[k] + im[k] * im[k];
+                take = !speech && (freeEma <= 0 || tot <= 3f * freeEma);
+                if (!speech) freeEma = freeEma <= 0 ? tot : freeEma + 0.02f * (tot - freeEma);
+            }
             for (int k = 0; k < bins; k++)
             {
                 float g = gm[k];
                 float pin = re[k] * re[k] + im[k] * im[k];
-                if (LearningRoom) lock (roomLock) { if (roomSum != null) { roomSum[k] += pin; if (k == 0) roomFrames++; } }
+                if (LearningRoom && take) lock (roomLock) { if (roomSum != null) { roomSum[k] += pin; if (k == 0) roomFrames++; } }
                 if (speech && vn != null) g = Math.Max(g, 0.45f * vn[k]);   // keep your voice's bins open while you are talking
                 // personal pass: subtract this room's steady noise from what the model left (over-subtraction 1.2, floor -10 dB); not while you talk, it eats quiet speech
                 if (useRoom && !speech) g *= (float)Math.Sqrt(Math.Max(0.1, 1.0 - 1.2 * prof[k] / Math.Max(pin, 1e-12f)));
