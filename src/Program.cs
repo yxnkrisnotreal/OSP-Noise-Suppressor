@@ -141,38 +141,76 @@ static class Program
 }
 
 static class Theme
-{   // carbon + one red accent
-    public static readonly Color Bg = Color.FromArgb(14, 15, 17), Panel = Color.FromArgb(24, 25, 28), Line = Color.FromArgb(43, 45, 50),
-        Text = Color.FromArgb(233, 234, 236), Muted = Color.FromArgb(141, 144, 151), Red = Color.FromArgb(237, 28, 36), RedDim = Color.FromArgb(190, 20, 28);
+{   // near-black surface, raised cards, one red accent, small radii, uppercase section labels
+    public static readonly Color Bg = Color.FromArgb(10, 10, 11), Card = Color.FromArgb(21, 21, 23), Panel = Color.FromArgb(31, 31, 34), Line = Color.FromArgb(46, 46, 50),
+        Text = Color.FromArgb(240, 240, 240), Muted = Color.FromArgb(150, 150, 156), Red = Color.FromArgb(237, 28, 36), RedDim = Color.FromArgb(196, 18, 26);
+    public const int R = 8;   // corner diameter of fields and buttons
+    public static readonly Font Caps = new Font("Segoe UI Semibold", 7.5f);
+    public static Color Back(Control c) { return c.Parent != null ? c.Parent.BackColor : Bg; }
     public static System.Drawing.Drawing2D.GraphicsPath Round(Rectangle r, int d)
     {
-        var p = new System.Drawing.Drawing2D.GraphicsPath(); d = Math.Min(d, Math.Min(r.Width, r.Height));
+        var p = new System.Drawing.Drawing2D.GraphicsPath(); d = Math.Max(1, Math.Min(d, Math.Min(r.Width, r.Height)));
         p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
         p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure(); return p;
+    }
+    // Uppercase text with a little tracking (GDI has no letter-spacing), returns the width drawn.
+    public static int Spaced(Graphics g, string s, Font f, int x, int y, Color c, int track)
+    {
+        int x0 = x;
+        foreach (char ch in s.ToUpperInvariant())
+        {
+            string t = ch.ToString(); TextRenderer.DrawText(g, t, f, new Point(x, y), c, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+            x += TextRenderer.MeasureText(g, t, f, new Size(100, 100), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + track;
+        }
+        return x - x0;
+    }
+    public static int SpacedWidth(Graphics g, string s, Font f, int track)
+    {
+        int w = 0; foreach (char ch in s.ToUpperInvariant()) w += TextRenderer.MeasureText(g, ch.ToString(), f, new Size(100, 100), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + track;
+        return w;
+    }
+}
+
+// Raised section with an uppercase title; children are laid out inside it.
+class Card : Panel
+{
+    public string Title = "";
+    public Card() { SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true); BackColor = Theme.Card; }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; g.Clear(Theme.Bg); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var r = new Rectangle(0, 0, Width - 1, Height - 1);
+        using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, Theme.Round(r, 12));
+        using (var p = new Pen(Theme.Line)) g.DrawPath(p, Theme.Round(r, 12));
+        using (var b = new SolidBrush(Theme.Red)) g.FillRectangle(b, 16, 15, 3, 9);   // small accent tick before the title
+        Theme.Spaced(g, Title, Theme.Caps, 25, 12, Theme.Muted, 1);
     }
 }
 
 // Thin red-filled slider (TrackBar can't be themed). Same Minimum/Maximum/Value/ValueChanged surface as TrackBar.
 class Slider : Control
 {
-    public int Minimum = 0, Maximum = 100; int val; public event EventHandler ValueChanged;
+    public int Minimum = 0, Maximum = 100; int val; bool hot; public event EventHandler ValueChanged;
     public int Value { get { return val; } set { value = Math.Max(Minimum, Math.Min(Maximum, value)); if (value == val) return; val = value; Invalidate(); if (ValueChanged != null) ValueChanged(this, EventArgs.Empty); } }
     public Slider() { SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Selectable | ControlStyles.AllPaintingInWmPaint, true); TabStop = true; Cursor = Cursors.Hand; }
     void Set(int x) { Value = Minimum + (int)Math.Round((double)(x - 8) / (Width - 16) * (Maximum - Minimum)); }
     protected override void OnMouseDown(MouseEventArgs e) { Focus(); Set(e.X); }
     protected override void OnMouseMove(MouseEventArgs e) { if (e.Button == MouseButtons.Left) Set(e.X); }
+    protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); }
     protected override bool IsInputKey(Keys k) { return k == Keys.Left || k == Keys.Right || base.IsInputKey(k); }
     protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Left) Value--; else if (e.KeyCode == Keys.Right) Value++; }
     protected override void OnGotFocus(EventArgs e) { Invalidate(); }
     protected override void OnLostFocus(EventArgs e) { Invalidate(); }
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics; g.Clear(Theme.Bg); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var g = e.Graphics; g.Clear(Theme.Back(this)); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         int x = 8 + (int)((double)(val - Minimum) / (Maximum - Minimum) * (Width - 16)), cy = Height / 2;
-        using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, Theme.Round(new Rectangle(0, cy - 3, Width, 6), 6));
-        using (var b = new SolidBrush(Theme.Red)) g.FillPath(b, Theme.Round(new Rectangle(0, cy - 3, x, 6), 6));
-        using (var b = new SolidBrush(Theme.Text)) g.FillEllipse(b, x - 9, cy - 9, 18, 18);
-        if (Focused) using (var p = new Pen(Theme.Red, 2)) g.DrawEllipse(p, x - 11, cy - 11, 22, 22);
+        using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, Theme.Round(new Rectangle(0, cy - 2, Width, 4), 4));
+        using (var b = new SolidBrush(Theme.Red)) g.FillPath(b, Theme.Round(new Rectangle(0, cy - 2, Math.Max(4, x), 4), 4));
+        if (hot || Focused) using (var b = new SolidBrush(Color.FromArgb(60, Theme.Red))) g.FillEllipse(b, x - 12, cy - 12, 24, 24);   // soft halo
+        using (var b = new SolidBrush(Theme.Text)) g.FillEllipse(b, x - 7, cy - 7, 14, 14);
+        if (Focused) using (var p = new Pen(Theme.Red, 2)) g.DrawEllipse(p, x - 9, cy - 9, 18, 18);
     }
 }
 
@@ -183,33 +221,42 @@ class Meter : Control
     public Meter() { SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true); }
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics; g.Clear(Theme.Bg); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, Theme.Round(new Rectangle(0, 0, Width, Height), Height));
-        if (val > 0) using (var b = new SolidBrush(Theme.Red)) g.FillPath(b, Theme.Round(new Rectangle(0, 0, Math.Max(Height, Width * val / 100), Height), Height));
+        var g = e.Graphics; g.Clear(Theme.Back(this));
+        const int seg = 6, gap = 2; int n = (Width + gap) / (seg + gap), lit = (int)Math.Round(n * val / 100.0);
+        using (var off = new SolidBrush(Theme.Panel)) using (var on = new SolidBrush(Theme.Red)) using (var top = new SolidBrush(Theme.Text))
+            for (int i = 0; i < n; i++) g.FillRectangle(i < lit ? (i >= n * 9 / 10 ? top : on) : off, i * (seg + gap), 0, seg, Height);   // the last tenth lights white: close to clipping
     }
 }
 
-// Rounded red button; outlined while running.
+// Primary action. Filled red for Start, outlined while running ("Stop"). A "(…)" suffix in Text is drawn as a small second line.
 class CutButton : Button
 {
-    bool hot;
-    public CutButton() { SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); FlatStyle = FlatStyle.Flat; Cursor = Cursors.Hand; Font = new Font("Segoe UI Semibold", 11f); }
+    bool hot, down;
+    static readonly Font Main = new Font("Segoe UI Semibold", 10.5f), Sub = new Font("Segoe UI", 8f);
+    public CutButton() { SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); FlatStyle = FlatStyle.Flat; Cursor = Cursors.Hand; }
     protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); }
-    protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { hot = down = false; Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
     protected override void OnTextChanged(EventArgs e) { Invalidate(); }
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics; g.Clear(Theme.Bg); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var g = e.Graphics; g.Clear(Theme.Back(this)); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         bool outline = Text == "Stop";
-        var path = Theme.Round(new Rectangle(1, 1, Width - 3, Height - 3), 16);
-        using (var b = new SolidBrush(outline ? Theme.Panel : (hot ? Theme.RedDim : Theme.Red))) g.FillPath(b, path);
-        if (outline) using (var p = new Pen(Theme.Red, 2)) g.DrawPath(p, path);
-        if (Focused) using (var p = new Pen(Theme.Text) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot }) g.DrawRectangle(p, 3, 3, Width - 7, Height - 7);
-        TextRenderer.DrawText(g, Text, Font, ClientRectangle, Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        var path = Theme.Round(new Rectangle(1, 1, Width - 3, Height - 3), Theme.R + 2);
+        Color fill = outline ? (hot ? Theme.Panel : Theme.Card) : (down ? Color.FromArgb(160, 14, 20) : hot ? Theme.RedDim : Theme.Red);
+        using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+        if (outline) using (var p = new Pen(Theme.Red, 1.5f)) g.DrawPath(p, path);
+        if (Focused) using (var p = new Pen(Theme.Text) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot }) g.DrawRectangle(p, 4, 4, Width - 9, Height - 9);
+        string main = Text, sub = null; int cut = Text.IndexOf(" (");
+        if (cut > 0) { main = Text.Substring(0, cut); sub = Text.Substring(cut + 2).TrimEnd(')'); }
+        int mw = Theme.SpacedWidth(g, main, Main, 2), mh = Main.Height, total = mh + (sub != null ? Sub.Height - 2 : 0), y = (Height - total) / 2;
+        Theme.Spaced(g, main, Main, (Width - mw) / 2 + 1, y, outline ? Theme.Red : Theme.Text, 2);
+        if (sub != null) TextRenderer.DrawText(g, sub, Sub, new Rectangle(0, y + mh - 2, Width, Sub.Height), Color.FromArgb(255, 214, 216), TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
     }
 }
 
-// Rounded dropdown (the stock ComboBox can't be themed). Items/SelectedIndex mirror ComboBox.
+// Themed dropdown (the stock ComboBox can't be themed). Items/SelectedIndex mirror ComboBox.
 class Dropdown : Control
 {
     class Dark : ProfessionalColorTable
@@ -252,17 +299,17 @@ class Dropdown : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics; g.Clear(Theme.Bg); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var g = e.Graphics; g.Clear(Theme.Back(this)); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
-        using (var b = new SolidBrush(hot && Enabled ? Color.FromArgb(31, 32, 36) : Theme.Panel)) g.FillPath(b, Theme.Round(r, 14));
-        using (var p = new Pen(Focused ? Theme.Red : Theme.Line, Focused ? 2 : 1)) g.DrawPath(p, Theme.Round(r, 14));
-        Color fg = Enabled ? Theme.Text : Theme.Muted;
-        TextRenderer.DrawText(g, sel >= 0 && sel < Items.Count ? Items[sel] : "No device found", Font, new Rectangle(14, 0, Width - 44, Height), fg, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-        using (var p = new Pen(Enabled ? Theme.Muted : Theme.Line, 2)) { int cx = Width - 22, cy = Height / 2; g.DrawLines(p, new[] { new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2) }); }
+        using (var b = new SolidBrush(!Enabled ? Theme.Card : hot ? Color.FromArgb(38, 38, 42) : Theme.Panel)) g.FillPath(b, Theme.Round(r, Theme.R));
+        using (var p = new Pen(Focused ? Theme.Red : Theme.Line, Focused ? 2 : 1) { DashStyle = Enabled ? System.Drawing.Drawing2D.DashStyle.Solid : System.Drawing.Drawing2D.DashStyle.Dash }) g.DrawPath(p, Theme.Round(r, Theme.R));
+        Color fg = Enabled ? Theme.Text : Color.FromArgb(96, 96, 102);
+        TextRenderer.DrawText(g, sel >= 0 && sel < Items.Count ? Items[sel] : "No device found", Font, new Rectangle(12, 0, Width - 42, Height), fg, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        using (var p = new Pen(Enabled ? Theme.Muted : Theme.Line, 1.6f)) { int cx = Width - 20, cy = Height / 2; g.DrawLines(p, new[] { new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2) }); }
     }
 }
 
-// Small outlined pill button; filled while On.
+// Small outlined button; filled while On.
 class GhostButton : Button
 {
     public bool On; bool hot;
@@ -271,11 +318,11 @@ class GhostButton : Button
     protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); }
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics; g.Clear(Theme.Bg); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        var path = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Height);
-        if (On || hot) using (var b = new SolidBrush(On ? Theme.Line : Color.FromArgb(31, 32, 36))) g.FillPath(b, path);
-        using (var p = new Pen(Focused ? Theme.Red : Theme.Line, Focused ? 2 : 1)) g.DrawPath(p, path);
-        TextRenderer.DrawText(g, Text, Font, ClientRectangle, On ? Theme.Text : Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        var g = e.Graphics; g.Clear(Theme.Back(this)); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var path = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), Theme.R);
+        if (On || hot) using (var b = new SolidBrush(On ? Theme.Line : Theme.Panel)) g.FillPath(b, path);
+        using (var p = new Pen(Focused || On ? Theme.Red : Theme.Line, Focused ? 2 : 1)) g.DrawPath(p, path);
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle, On || hot ? Theme.Text : Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 }
 
@@ -285,12 +332,12 @@ class Toggle : CheckBox
     public Toggle() { SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true); Cursor = Cursors.Hand; }
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics; g.Clear(Theme.Bg); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        int cy = Height / 2; Color on = Enabled ? Theme.Red : Theme.Line;
-        using (var b = new SolidBrush(Checked ? on : Theme.Line)) g.FillPath(b, Theme.Round(new Rectangle(0, cy - 10, 38, 20), 20));
-        using (var b = new SolidBrush(Enabled ? Theme.Text : Theme.Muted)) g.FillEllipse(b, Checked ? 20 : 3, cy - 7, 14, 14);
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(48, 0, Width - 48, Height), Enabled ? Theme.Text : Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-        if (Focused) using (var p = new Pen(Theme.Red)) g.DrawPath(p, Theme.Round(new Rectangle(0, cy - 10, 38, 20), 20));
+        var g = e.Graphics; g.Clear(Theme.Back(this)); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        int cy = Height / 2; var track = new Rectangle(0, cy - 9, 34, 18);
+        using (var b = new SolidBrush(!Enabled ? Theme.Panel : Checked ? Theme.Red : Theme.Line)) g.FillPath(b, Theme.Round(track, 18));
+        using (var b = new SolidBrush(Enabled ? Theme.Text : Color.FromArgb(96, 96, 102))) g.FillEllipse(b, Checked ? 19 : 3, cy - 6, 12, 12);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(44, 0, Width - 44, Height), Enabled ? Theme.Text : Color.FromArgb(110, 110, 116), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        if (Focused) using (var p = new Pen(Theme.Text)) g.DrawPath(p, Theme.Round(new Rectangle(-1, cy - 10, 36, 20), 20));
     }
 }
 
@@ -319,46 +366,60 @@ class MainForm : Form
     volatile float lvlIn, lvlOut; volatile string err;
     System.Windows.Forms.Timer ui = new System.Windows.Forms.Timer();
 
-    Label Cap(string text, int x, int y, int w, ContentAlignment a)
+    Label Cap(Control parent, string text, int x, int y, int w, ContentAlignment a)
     {
-        var l = new Label { Text = text, ForeColor = Theme.Muted, BackColor = Theme.Bg, AutoSize = false, TextAlign = a };
-        l.SetBounds(x, y, w, 18); Controls.Add(l); return l;
+        var l = new Label { Text = text, ForeColor = Theme.Muted, BackColor = parent.BackColor, AutoSize = false, TextAlign = a, UseMnemonic = false };
+        l.SetBounds(x, y, w, 18); parent.Controls.Add(l); return l;
     }
 
-    void Style(Dropdown c, int y) { c.SetBounds(24, y, 412, 36); Controls.Add(c); }
-
-    void Style(Toggle c, string text, int x, int y)
+    Card Section(string title, int y, int h)
     {
-        c.Text = text; c.SetBounds(x, y, 206, 26); Controls.Add(c);
+        var c = new Card { Title = title }; c.SetBounds(16, y, 448, h); Controls.Add(c); return c;
     }
+
+    void Style(Control parent, Toggle c, string text, int x, int y, int w)
+    {
+        c.Text = text; c.BackColor = parent.BackColor; c.SetBounds(x, y, w, 26); parent.Controls.Add(c);
+    }
+
+    static readonly Rectangle ChipRect = new Rectangle(372, 20, 92, 26);
 
     public MainForm(string modelPath)
     {
         this.modelPath = modelPath;
-        Text = "OSP Noise Suppressor"; ClientSize = new Size(460, 592); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
+        Text = "OSP Noise Suppressor"; ClientSize = new Size(480, 688); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);   // the logo embedded in the exe
         BackColor = Theme.Bg; ForeColor = Theme.Text; Font = new Font("Segoe UI", 9f); DoubleBuffered = true;
-        var title = new Label { Text = "OSP Noise Suppressor", Font = new Font("Segoe UI Semibold", 17f), ForeColor = Theme.Text, BackColor = Theme.Bg, AutoSize = false };
-        title.SetBounds(24, 22, 280, 34); Controls.Add(title);
-        lblStatus.SetBounds(24, 58, 412, 18); lblStatus.ForeColor = Theme.Muted; lblStatus.BackColor = Theme.Bg; Controls.Add(lblStatus);
-        lnkRes.Text = "Resources"; lnkRes.SetBounds(316, 28, 96, 28);
+        // header: red accent bar (painted), title, Resources button, status chip (painted)
+        var title = new Label { Text = "OSP Noise Suppressor", Font = new Font("Segoe UI Semibold", 14f), ForeColor = Theme.Text, BackColor = Theme.Bg, AutoSize = false };
+        title.SetBounds(28, 17, 236, 32); Controls.Add(title);
+        lnkRes.Text = "Resources"; lnkRes.SetBounds(274, 20, 90, 26);
         lnkRes.Click += delegate { lblRes.Visible = !lblRes.Visible; lnkRes.On = lblRes.Visible; lnkRes.Invalidate(); if (lblRes.Visible) Resources(); };
         Controls.Add(lnkRes);
-        lblRes.SetBounds(24, 76, 412, 18); lblRes.ForeColor = Theme.Text; lblRes.BackColor = Theme.Bg; lblRes.Visible = false; Controls.Add(lblRes);
-        Cap("Microphone", 24, 98, 412, ContentAlignment.MiddleLeft); Style(cmbIn, 118);
-        capOut = Cap("Send cleaned audio to (the virtual cable input)", 24, 168, 412, ContentAlignment.MiddleLeft); Style(cmbOut, 188);
-        Cap("Noise reduction", 24, 244, 200, ContentAlignment.MiddleLeft);
-        lblDb.SetBounds(336, 244, 100, 18); lblDb.TextAlign = ContentAlignment.MiddleRight; lblDb.ForeColor = Theme.Red; lblDb.BackColor = Theme.Bg; lblDb.Font = new Font("Segoe UI Semibold", 9f); Controls.Add(lblDb);
-        trkDb.SetBounds(24, 266, 412, 28); trkDb.Minimum = 6; trkDb.Maximum = 60; trkDb.Value = 30;
-        trkDb.ValueChanged += delegate { ApplyDb(); }; Controls.Add(trkDb);
-        Cap("In", 24, 308, 34, ContentAlignment.MiddleLeft); barIn.SetBounds(64, 315, 372, 6); Controls.Add(barIn);
-        Cap("Out", 24, 334, 34, ContentAlignment.MiddleLeft); barOut.SetBounds(64, 341, 372, 6); Controls.Add(barOut);
-        Style(chkClick, "Mute mouse clicks", 24, 378); chkClick.Checked = true; Style(chkBypass, "Bypass (hear the raw mic)", 236, 378); Style(chkCpu, "Use CPU instead of GPU", 24, 410); Style(chkKeys, "Mute keyboard clicks", 236, 410);
-        Style(chkRoom, "Use my room profile", 24, 442); chkRoom.Enabled = false; chkRoom.CheckedChanged += delegate { if (den != null) den.UseRoom = chkRoom.Checked; };
-        btnLearn.Text = "Learn my environment"; btnLearn.SetBounds(236, 441, 200, 28); btnLearn.Click += delegate { StartLearning(); }; Controls.Add(btnLearn);
-        chkPlugin.Text = PluginLink.Installed ? "Use the system plugin (Equalizer APO) instead" : "System plugin not installed"; chkPlugin.SetBounds(24, 480, 412, 26); chkPlugin.Enabled = PluginLink.Installed;
-        chkPlugin.Checked = PluginLink.Installed; chkPlugin.CheckedChanged += delegate { ApplyMode(); }; Controls.Add(chkPlugin);
-        btn.Text = "Start"; btn.SetBounds(24, 520, 412, 48); btn.Click += delegate { if (run) Stop(); else if (pluginOn) StopPlugin(); else if (chkPlugin.Checked) StartPlugin(); else Start(); }; Controls.Add(btn);
+        lblStatus.SetBounds(16, 56, 448, 18); lblStatus.ForeColor = Theme.Muted; lblStatus.BackColor = Theme.Bg; lblStatus.UseMnemonic = false; Controls.Add(lblStatus);
+        lblRes.SetBounds(16, 76, 448, 18); lblRes.ForeColor = Theme.Text; lblRes.BackColor = Theme.Bg; lblRes.Visible = false; Controls.Add(lblRes);
+
+        var dev = Section("Devices", 102, 166);
+        Cap(dev, "Microphone", 16, 34, 416, ContentAlignment.MiddleLeft); cmbIn.SetBounds(16, 54, 416, 34); dev.Controls.Add(cmbIn);
+        capOut = Cap(dev, "Send cleaned audio to (the virtual cable input)", 16, 98, 416, ContentAlignment.MiddleLeft); cmbOut.SetBounds(16, 118, 416, 34); dev.Controls.Add(cmbOut);
+
+        var sup = Section("Suppression", 280, 150);
+        Cap(sup, "Noise reduction", 16, 34, 200, ContentAlignment.MiddleLeft);
+        lblDb.SetBounds(316, 30, 116, 24); lblDb.TextAlign = ContentAlignment.MiddleRight; lblDb.ForeColor = Theme.Text; lblDb.BackColor = sup.BackColor; lblDb.Font = new Font("Segoe UI Semibold", 11f); sup.Controls.Add(lblDb);
+        trkDb.SetBounds(16, 58, 416, 26); trkDb.Minimum = 6; trkDb.Maximum = 60; trkDb.Value = 30;
+        trkDb.ValueChanged += delegate { ApplyDb(); }; sup.Controls.Add(trkDb);
+        Cap(sup, "IN", 16, 94, 34, ContentAlignment.MiddleLeft).Font = Theme.Caps; barIn.SetBounds(56, 99, 376, 8); sup.Controls.Add(barIn);
+        Cap(sup, "OUT", 16, 116, 34, ContentAlignment.MiddleLeft).Font = Theme.Caps; barOut.SetBounds(56, 121, 376, 8); sup.Controls.Add(barOut);
+
+        var opt = Section("Options", 442, 172);
+        Style(opt, chkClick, "Mute mouse clicks", 16, 36, 204); chkClick.Checked = true; Style(opt, chkBypass, "Bypass (hear the raw mic)", 228, 36, 204);
+        Style(opt, chkCpu, "Use CPU instead of GPU", 16, 68, 204); Style(opt, chkKeys, "Mute keyboard clicks", 228, 68, 204);
+        Style(opt, chkRoom, "Use my room profile", 16, 100, 204); chkRoom.Enabled = false; chkRoom.CheckedChanged += delegate { if (den != null) den.UseRoom = chkRoom.Checked; };
+        btnLearn.Text = "Learn my environment"; btnLearn.SetBounds(228, 99, 204, 28); btnLearn.Click += delegate { StartLearning(); }; opt.Controls.Add(btnLearn);
+        Style(opt, chkPlugin, PluginLink.Installed ? "Use the system plugin (Equalizer APO) instead" : "System plugin not installed", 16, 136, 416); chkPlugin.Enabled = PluginLink.Installed;
+        chkPlugin.Checked = PluginLink.Installed; chkPlugin.CheckedChanged += delegate { ApplyMode(); };
+
+        btn.Text = "Start"; btn.SetBounds(16, 626, 448, 46); btn.Click += delegate { if (run) Stop(); else if (pluginOn) StopPlugin(); else if (chkPlugin.Checked) StartPlugin(); else Start(); }; Controls.Add(btn);
         FillDevices(); ApplyDb();
         bool cable = false;
         foreach (var o in outs) if (o.FriendlyName.IndexOf("Cable Input", StringComparison.OrdinalIgnoreCase) >= 0 || o.FriendlyName.IndexOf("OSP Noise Suppressor Input", StringComparison.OrdinalIgnoreCase) >= 0) cable = true;
@@ -378,13 +439,19 @@ class MainForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {   // dark title bar (Win 10 20H1+/11); ignored where unsupported
         base.OnHandleCreated(e);
-        int on = 1, col = 0x110F0E; DwmSetWindowAttribute(Handle, 20, ref on, 4); DwmSetWindowAttribute(Handle, 35, ref col, 4);
+        int on = 1, col = 0x0B0A0A; DwmSetWindowAttribute(Handle, 20, ref on, 4); DwmSetWindowAttribute(Handle, 35, ref col, 4);
     }
 
     protected override void OnPaint(PaintEventArgs e)
-    {   // status dot: red while running
-        base.OnPaint(e); e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using (var b = new SolidBrush(run ? Theme.Red : Theme.Line)) e.Graphics.FillEllipse(b, 424, 36, 12, 12);
+    {   // header accent bar and the status chip (red "ACTIVE" while the app or the plugin is cleaning the mic)
+        base.OnPaint(e); var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var b = new SolidBrush(Theme.Red)) g.FillRectangle(b, 16, 22, 4, 22);
+        bool active = run || pluginOn; string t = active ? "Active" : "Idle";
+        using (var b = new SolidBrush(active ? Color.FromArgb(58, 14, 17) : Theme.Card)) g.FillPath(b, Theme.Round(ChipRect, 26));
+        using (var p = new Pen(active ? Theme.Red : Theme.Line)) g.DrawPath(p, Theme.Round(new Rectangle(ChipRect.X, ChipRect.Y, ChipRect.Width - 1, ChipRect.Height - 1), 26));
+        int tw = Theme.SpacedWidth(g, t, Theme.Caps, 1), x = ChipRect.X + (ChipRect.Width - tw - 13) / 2;
+        using (var b = new SolidBrush(active ? Theme.Red : Theme.Muted)) g.FillEllipse(b, x, ChipRect.Y + 9, 8, 8);
+        Theme.Spaced(g, t, Theme.Caps, x + 13, ChipRect.Y + 7, active ? Theme.Text : Theme.Muted, 1);
     }
 
     static bool IsVirtual(string n)
@@ -610,7 +677,7 @@ class MainForm : Form
     {
         if (phase != 0) LearnTick();
         if (lblRes.Visible && ++resTick % 12 == 0) Resources();
-        Invalidate(new Rectangle(420, 30, 20, 20));
+        Invalidate(ChipRect);
         if (!run && pluginOn)
         {   // plugin mode: send this window's settings to the plugin, show its own before / after levels
             PluginLink.Push(trkDb.Value, chkClick.Checked, chkKeys.Checked, chkRoom.Checked, learnSens, learnMs);
