@@ -15,7 +15,7 @@ plugin off, -36.9 dBFS with it on, different utterances). No audio-service crash
 **It runs on the GPU.** The VST3 community build of Equalizer APO does not run plugins inside Windows' audio service
 (`audiodg.exe`): it starts a separate helper, `EqApoOutProcHost.exe`, in your own session, and that is where this plugin lives. A
 diagnostic log from the plugin showed all three adapters visible there and the GPU model loading successfully, and Windows' GPU
-counters for that helper showed 3D-engine work and about 89 MB of GPU memory on the **AMD Radeon RX 9070 XT** (peak about 11%
+counters for that helper showed 3D-engine work and about 89 MB of GPU memory on an **AMD Radeon** graphics card (peak about 11%
 utilization). (An earlier version of this file wrongly guessed CPU, because the GPU counters had been read for `audiodg.exe`.) The
 plugin still falls back to the CPU by design if the GPU cannot be used, for example on another host that does run it in a restricted
 service.

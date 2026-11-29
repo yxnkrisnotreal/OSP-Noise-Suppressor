@@ -33,8 +33,8 @@ static class Program
     // Offline end-to-end check: GPU model + DSP on synthetic "speech + white noise". Writes selftest.txt.
     static string Mem()
     {
-        var p = Process.GetCurrentProcess();
-        return string.Format("working set {0} MB, private {1} MB, managed heap {2} MB", p.WorkingSet64 >> 20, p.PrivateMemorySize64 >> 20, GC.GetTotalMemory(true) >> 20);
+        using (var p = Process.GetCurrentProcess())
+            return string.Format("working set {0} MB, private {1} MB, managed heap {2} MB", p.WorkingSet64 >> 20, p.PrivateMemorySize64 >> 20, GC.GetTotalMemory(true) >> 20);
     }
 
     static int SelfTest(string model, bool gpu)
@@ -74,6 +74,15 @@ static class Program
                 "device: {0}\nnoise-only change: {1:F1} dB (more negative = better)\nspeech+noise change: {2:F1} dB\ninference avg {3:F2} ms, max {4:F2} ms per 10 ms hop ({5} hops)\n{6}\n",
                 d.DeviceInfo, nRed, 20 * Math.Log10(sOut / sIn), sum / cnt, max, cnt, nRed < -10 ? "PASS" : "FAIL: noise not suppressed"));
             File.AppendAllText(log, "memory at start:      " + m0 + "\nmemory after model:   " + m1 + "\nmemory after 6 s run: " + m2 + "\n");
+            // soak: 72 s more audio through the same denoiser in three parts; memory must stay flat (catches a native leak per hop)
+            long[] pm = new long[3];
+            for (int r = 0; r < 3; r++)
+            {
+                for (int rep = 0; rep < 4; rep++) for (int p = 0; p + sr / 10 <= N; p += sr / 10) { Array.Copy(inp, p, buf, 0, sr / 10); d.Push(buf, sr / 10); d.Drain(tmp); }
+                GC.Collect(); using (var pr = Process.GetCurrentProcess()) pm[r] = pr.PrivateMemorySize64 >> 20;
+            }
+            bool soakOk = pm[2] - pm[0] < 30;
+            File.AppendAllText(log, string.Format("soak (72 s of audio): private {0} -> {1} -> {2} MB {3}\n", pm[0], pm[1], pm[2], soakOk ? "PASS" : "FAIL: memory keeps growing"));
             // click gate: speech-like tone + a click burst; the click must drop a lot, the speech must not
             var gate = new ClickGate(sr); var cs = new float[sr * 3]; int at = sr + sr / 2;
             for (int i = 0; i < cs.Length; i++) { double t = (double)i / sr, s2 = 0; for (int h = 1; h <= 12; h++) s2 += Math.Sin(2 * Math.PI * 140 * h * t) / h; cs[i] = (float)(0.15 * s2 + (rnd.NextDouble() - 0.5) * 0.004); }
@@ -134,7 +143,7 @@ static class Program
             double keyDb = 20 * Math.Log10(kpOut / kpIn), keyVoiceDb = 20 * Math.Log10(rms(ko, sr / 2 + la, sr + la) / rms(ks, sr / 2, sr));
             bool keysOk = keyDb < -12 && keyVoiceDb > -1;
             File.AppendAllText(log, string.Format("keyboard gate: thud {0:F1} dB, voice {1:F1} dB {2}\n", keyDb, keyVoiceDb, keysOk ? "PASS" : "FAIL"));
-            return nRed < -10 && gateOk && keysOk && learnPass ? 0 : 1;
+            return nRed < -10 && gateOk && keysOk && learnPass && soakOk ? 0 : 1;
         }
         catch (Exception e) { File.WriteAllText(log, "ERROR: " + e); return 2; }
     }
@@ -153,6 +162,9 @@ static class Theme
         p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
         p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure(); return p;
     }
+    // GraphicsPath is a native GDI+ object: build, draw and free it in one place instead of leaving it to the finalizer on every repaint.
+    public static void Fill(Graphics g, Brush b, Rectangle r, int d) { using (var p = Round(r, d)) g.FillPath(b, p); }
+    public static void Stroke(Graphics g, Pen pen, Rectangle r, int d) { using (var p = Round(r, d)) g.DrawPath(pen, p); }
     // Uppercase text with a little tracking (GDI has no letter-spacing), returns the width drawn.
     public static int Spaced(Graphics g, string s, Font f, int x, int y, Color c, int track)
     {
@@ -180,8 +192,8 @@ class Card : Panel
     {
         var g = e.Graphics; g.Clear(Theme.Bg); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
-        using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, Theme.Round(r, 12));
-        using (var p = new Pen(Theme.Line)) g.DrawPath(p, Theme.Round(r, 12));
+        using (var b = new SolidBrush(Theme.Card)) Theme.Fill(g, b, r, 12);
+        using (var p = new Pen(Theme.Line)) Theme.Stroke(g, p, r, 12);
         using (var b = new SolidBrush(Theme.Red)) g.FillRectangle(b, 16, 15, 3, 9);   // small accent tick before the title
         Theme.Spaced(g, Title, Theme.Caps, 25, 12, Theme.Muted, 1);
     }
@@ -206,8 +218,8 @@ class Slider : Control
     {
         var g = e.Graphics; g.Clear(Theme.Back(this)); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         int x = 8 + (int)((double)(val - Minimum) / (Maximum - Minimum) * (Width - 16)), cy = Height / 2;
-        using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, Theme.Round(new Rectangle(0, cy - 2, Width, 4), 4));
-        using (var b = new SolidBrush(Theme.Red)) g.FillPath(b, Theme.Round(new Rectangle(0, cy - 2, Math.Max(4, x), 4), 4));
+        using (var b = new SolidBrush(Theme.Line)) Theme.Fill(g, b, new Rectangle(0, cy - 2, Width, 4), 4);
+        using (var b = new SolidBrush(Theme.Red)) Theme.Fill(g, b, new Rectangle(0, cy - 2, Math.Max(4, x), 4), 4);
         if (hot || Focused) using (var b = new SolidBrush(Color.FromArgb(60, Theme.Red))) g.FillEllipse(b, x - 12, cy - 12, 24, 24);   // soft halo
         using (var b = new SolidBrush(Theme.Text)) g.FillEllipse(b, x - 7, cy - 7, 14, 14);
         if (Focused) using (var p = new Pen(Theme.Red, 2)) g.DrawEllipse(p, x - 9, cy - 9, 18, 18);
@@ -253,6 +265,7 @@ class CutButton : Button
         int mw = Theme.SpacedWidth(g, main, Main, 2), mh = Main.Height, total = mh + (sub != null ? Sub.Height - 2 : 0), y = (Height - total) / 2;
         Theme.Spaced(g, main, Main, (Width - mw) / 2 + 1, y, outline ? Theme.Red : Theme.Text, 2);
         if (sub != null) TextRenderer.DrawText(g, sub, Sub, new Rectangle(0, y + mh - 2, Width, Sub.Height), Color.FromArgb(255, 214, 216), TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+        path.Dispose();
     }
 }
 
@@ -294,6 +307,7 @@ class Dropdown : Control
             it.Click += delegate { SelectedIndex = idx; };
             m.Items.Add(it);
         }
+        m.Closed += delegate { BeginInvoke((MethodInvoker)delegate { m.Dispose(); }); };   // a new menu is built per open: free it once its click has been handled
         m.Show(this, new Point(0, Height + 4));
     }
 
@@ -301,8 +315,8 @@ class Dropdown : Control
     {
         var g = e.Graphics; g.Clear(Theme.Back(this)); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
-        using (var b = new SolidBrush(!Enabled ? Theme.Card : hot ? Color.FromArgb(38, 38, 42) : Theme.Panel)) g.FillPath(b, Theme.Round(r, Theme.R));
-        using (var p = new Pen(Focused ? Theme.Red : Theme.Line, Focused ? 2 : 1) { DashStyle = Enabled ? System.Drawing.Drawing2D.DashStyle.Solid : System.Drawing.Drawing2D.DashStyle.Dash }) g.DrawPath(p, Theme.Round(r, Theme.R));
+        using (var b = new SolidBrush(!Enabled ? Theme.Card : hot ? Color.FromArgb(38, 38, 42) : Theme.Panel)) Theme.Fill(g, b, r, Theme.R);
+        using (var p = new Pen(Focused ? Theme.Red : Theme.Line, Focused ? 2 : 1) { DashStyle = Enabled ? System.Drawing.Drawing2D.DashStyle.Solid : System.Drawing.Drawing2D.DashStyle.Dash }) Theme.Stroke(g, p, r, Theme.R);
         Color fg = Enabled ? Theme.Text : Color.FromArgb(96, 96, 102);
         TextRenderer.DrawText(g, sel >= 0 && sel < Items.Count ? Items[sel] : "No device found", Font, new Rectangle(12, 0, Width - 42, Height), fg, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         using (var p = new Pen(Enabled ? Theme.Muted : Theme.Line, 1.6f)) { int cx = Width - 20, cy = Height / 2; g.DrawLines(p, new[] { new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2) }); }
@@ -323,6 +337,7 @@ class GhostButton : Button
         if (On || hot) using (var b = new SolidBrush(On ? Theme.Line : Theme.Panel)) g.FillPath(b, path);
         using (var p = new Pen(Focused || On ? Theme.Red : Theme.Line, Focused ? 2 : 1)) g.DrawPath(p, path);
         TextRenderer.DrawText(g, Text, Font, ClientRectangle, On || hot ? Theme.Text : Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        path.Dispose();
     }
 }
 
@@ -334,10 +349,10 @@ class Toggle : CheckBox
     {
         var g = e.Graphics; g.Clear(Theme.Back(this)); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         int cy = Height / 2; var track = new Rectangle(0, cy - 9, 34, 18);
-        using (var b = new SolidBrush(!Enabled ? Theme.Panel : Checked ? Theme.Red : Theme.Line)) g.FillPath(b, Theme.Round(track, 18));
+        using (var b = new SolidBrush(!Enabled ? Theme.Panel : Checked ? Theme.Red : Theme.Line)) Theme.Fill(g, b, track, 18);
         using (var b = new SolidBrush(Enabled ? Theme.Text : Color.FromArgb(96, 96, 102))) g.FillEllipse(b, Checked ? 19 : 3, cy - 6, 12, 12);
         TextRenderer.DrawText(g, Text, Font, new Rectangle(44, 0, Width - 44, Height), Enabled ? Theme.Text : Color.FromArgb(110, 110, 116), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-        if (Focused) using (var p = new Pen(Theme.Text)) g.DrawPath(p, Theme.Round(new Rectangle(-1, cy - 10, 36, 20), 20));
+        if (Focused) using (var p = new Pen(Theme.Text)) Theme.Stroke(g, p, new Rectangle(-1, cy - 10, 36, 20), 20);
     }
 }
 
@@ -447,8 +462,8 @@ class MainForm : Form
         base.OnPaint(e); var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         using (var b = new SolidBrush(Theme.Red)) g.FillRectangle(b, 16, 22, 4, 22);
         bool active = run || pluginOn; string t = active ? "Active" : "Idle";
-        using (var b = new SolidBrush(active ? Color.FromArgb(58, 14, 17) : Theme.Card)) g.FillPath(b, Theme.Round(ChipRect, 26));
-        using (var p = new Pen(active ? Theme.Red : Theme.Line)) g.DrawPath(p, Theme.Round(new Rectangle(ChipRect.X, ChipRect.Y, ChipRect.Width - 1, ChipRect.Height - 1), 26));
+        using (var b = new SolidBrush(active ? Color.FromArgb(58, 14, 17) : Theme.Card)) Theme.Fill(g, b, ChipRect, 26);
+        using (var p = new Pen(active ? Theme.Red : Theme.Line)) Theme.Stroke(g, p, new Rectangle(ChipRect.X, ChipRect.Y, ChipRect.Width - 1, ChipRect.Height - 1), 26);
         int tw = Theme.SpacedWidth(g, t, Theme.Caps, 1), x = ChipRect.X + (ChipRect.Width - tw - 13) / 2;
         using (var b = new SolidBrush(active ? Theme.Red : Theme.Muted)) g.FillEllipse(b, x, ChipRect.Y + 9, 8, 8);
         Theme.Spaced(g, t, Theme.Caps, x + 13, ChipRect.Y + 7, active ? Theme.Text : Theme.Muted, 1);
@@ -601,6 +616,7 @@ class MainForm : Form
         }
         catch { }
         lblRes.Text = "This app   CPU " + cpu.ToString("F0") + "%   GPU " + Math.Min(100, gpu).ToString("F0") + "%   RAM " + (p.WorkingSet64 >> 20) + " MB";
+        p.Dispose();   // a process handle per refresh otherwise waits for the finalizer
     }
 
     // Three short steps: 5 s of quiet (learns the room's steady noise), 6 s of talking (learns your voice so words are not chopped), 8 s of
