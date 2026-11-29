@@ -123,7 +123,9 @@ class Denoiser : IDisposable
             for (int k = 0; k < bins; k++) { double a = 0; int n = 0; for (int j = Math.Max(0, k - 1); j <= Math.Min(bins - 1, k + 1); j++) { a += voiceAcc[j]; n++; } v[k] = (float)(a / n / voiceW); mx = Math.Max(mx, v[k]); }
             if (!(mx > 0)) { ok = false; voiceAcc = null; return "Could not learn your voice (the mic sent silence)."; }   // else v / mx = NaN gains
             for (int k = 0; k < bins; k++) v[k] = k < 2 ? 0f : (float)Math.Sqrt(v[k] / mx);   // relative shape, compressed so quiet consonants count too
-            VoiceProfile = v; voiceAcc = null; ok = true; return "Voice learned.";
+            bool grew = voice != null && voice.Length == bins;
+            if (grew) for (int k = 0; k < bins; k++) v[k] = Math.Max(v[k], voice[k]);   // like the room: each lesson adds to what was learned
+            VoiceProfile = v; voiceAcc = null; ok = true; return grew ? "Voice extended." : "Voice learned.";
         }
     }
 

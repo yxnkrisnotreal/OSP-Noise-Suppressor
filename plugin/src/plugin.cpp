@@ -253,7 +253,7 @@ private:
 		if (phase == 4)
 		{
 			if (den.finishRoomLearning ()) { den.useRoom = true; learnResult |= 1; send (out, kRoom, 1.0); saveRoomFile (den.roomProfile ()); }
-			if (den.finishVoiceLearning ()) learnResult |= 2;
+			if (den.finishVoiceLearning ()) { learnResult |= 2; saveProfileFile (L"voice.profile", den.voiceProfile ()); }
 			if (gate.finishLearning ()) { keySens = gate.keySens; keyHold = gate.keyHoldMs; keys = true; learnResult |= 4; send (out, kKeys, 1.0); }
 			phase = 0; send (out, kLearn, 0.0);
 		}
@@ -264,7 +264,7 @@ private:
 		}
 		else if (phase == 2)
 		{   // then 8 s of typing for the keyboard gate
-			if (den.finishVoiceLearning ()) learnResult |= 2;
+			if (den.finishVoiceLearning ()) { learnResult |= 2; saveProfileFile (L"voice.profile", den.voiceProfile ()); }
 			gate.learning = true; phase = 3; left = (int64)(8 * rate);
 		}
 		else
@@ -274,11 +274,12 @@ private:
 		}
 	}
 	// the app keeps the room profile in %LOCALAPPDATA%\OSP Noise Suppressor\room.profile (513 floats); write the extended one back so the app loads it
-	static void saveRoomFile (const std::vector<float>& p)
+	static void saveRoomFile (const std::vector<float>& p) { saveProfileFile (L"room.profile", p); }
+	static void saveProfileFile (const wchar_t* name, const std::vector<float>& p)
 	{
 		wchar_t dir[MAX_PATH]; if (p.size () != osp::Denoiser::Bins || !GetEnvironmentVariableW (L"LOCALAPPDATA", dir, MAX_PATH)) return;
 		std::wstring d = std::wstring (dir) + L"\\OSP Noise Suppressor"; CreateDirectoryW (d.c_str (), nullptr);
-		HANDLE h = CreateFileW ((d + L"\\room.profile").c_str (), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (h == INVALID_HANDLE_VALUE) return;
+		HANDLE h = CreateFileW ((d + L"\\" + name).c_str (), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (h == INVALID_HANDLE_VALUE) return;
 		DWORD w; WriteFile (h, p.data (), (DWORD)(p.size () * sizeof (float)), &w, nullptr); CloseHandle (h);
 	}
 	static void send (IParameterChanges* out, ParamID id, ParamValue v)

@@ -176,8 +176,10 @@ public:
 		for (int k = 0; k < Bins; k++) { double a = 0; int n = 0; for (int j = std::max (0, k - 1); j <= std::min (Bins - 1, k + 1); j++) { a += voiceAcc[j]; n++; } v[k] = (float)(a / n / voiceW); mx = std::max (mx, v[k]); }
 		if (!(mx > 0)) { voiceAcc.clear (); return false; }   // the mic sent silence: same as the app, nothing learned
 		for (int k = 0; k < Bins; k++) v[k] = k < 2 ? 0.f : std::sqrt (v[k] / mx);
+		if (hasVoice && (int)voice.size () == Bins) for (int k = 0; k < Bins; k++) v[k] = std::max (v[k], voice[k]);   // each lesson adds to what was learned
 		voiceAcc.clear (); setVoiceProfile (v); return true;
 	}
+	std::vector<float> voiceProfile () const { return voice; }   // audio thread only
 	void setVoiceProfile (const std::vector<float>& p)
 	{
 		if ((int)p.size () != Bins) return;

@@ -184,6 +184,7 @@ int main (int argc, char** argv)
 		}
 		CHECK (gotLearnOff, "learn: the Learn switch returned to off");
 		{ WIN32_FILE_ATTRIBUTE_DATA fa; CHECK (GetFileAttributesExA ("OSP Noise Suppressor\\room.profile", GetFileExInfoStandard, &fa) && fa.nFileSizeLow == 513 * 4, "learn: room.profile written for the app (513 floats)"); }
+		{ WIN32_FILE_ATTRIBUTE_DATA fa; CHECK (GetFileAttributesExA ("OSP Noise Suppressor\\voice.profile", GetFileExInfoStandard, &fa) && fa.nFileSizeLow == 513 * 4, "learn: voice.profile written for the app (513 floats)"); }
 		{   // the learned profile and key tuning must survive a state save/load into a fresh instance
 			MemoryStream ms; p.comp->getState (&ms); int64 sz = 0; ms.seek (0, IBStream::kIBSeekEnd, &sz); ms.seek (0, IBStream::kIBSeekSet, nullptr);
 			CHECK (sz > 513 * 4, "state now carries the room profile (%lld bytes)", (long long)sz);

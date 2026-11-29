@@ -367,27 +367,33 @@ class MainForm : Form
     Toggle chkPlugin = new Toggle(); Label capOut; bool pluginOn; float plugIn, plugOut; float[] pushedProfile, pushedVoice, voiceSaved; DateTime learnAsked;
     Toggle chkRoom = new Toggle(); float[] roomSaved; GhostButton btnForget = new GhostButton(); Toggle chkFree = new Toggle(); DateTime learnBegan;   // room profile: kept on disk, every Learn adds to it
     static string RoomFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OSP Noise Suppressor", "room.profile"); } }   // the plugin writes the same file
-    static float[] LoadRoom()
+    static string VoiceFile { get { return Path.Combine(Path.GetDirectoryName(RoomFile), "voice.profile"); } }
+    static float[] LoadRoom() { return LoadProfile(RoomFile, float.MaxValue); }
+    static float[] LoadVoice() { return LoadProfile(VoiceFile, 1f); }
+    static float[] LoadProfile(string file, float max)
     {
         try
         {
-            byte[] b = File.ReadAllBytes(RoomFile); if (b.Length != 513 * 4) return null;
+            byte[] b = File.ReadAllBytes(file); if (b.Length != 513 * 4) return null;
             var p = new float[513]; Buffer.BlockCopy(b, 0, p, 0, b.Length);
-            foreach (float f in p) if (float.IsNaN(f) || float.IsInfinity(f) || f < 0) return null;
+            foreach (float f in p) if (float.IsNaN(f) || float.IsInfinity(f) || f < 0 || f > max) return null;
             return p;
         }
         catch { return null; }
     }
-    static void SaveRoom(float[] p)
+    static void SaveRoom(float[] p) { SaveProfile(RoomFile, p); }
+    static void SaveVoice(float[] p) { SaveProfile(VoiceFile, p); }
+    static void SaveProfile(string file, float[] p)
     {
-        try { Directory.CreateDirectory(Path.GetDirectoryName(RoomFile)); var b = new byte[513 * 4]; Buffer.BlockCopy(p, 0, b, 0, b.Length); File.WriteAllBytes(RoomFile, b); } catch { }
+        try { Directory.CreateDirectory(Path.GetDirectoryName(file)); var b = new byte[513 * 4]; Buffer.BlockCopy(p, 0, b, 0, b.Length); File.WriteAllBytes(file, b); } catch { }
     }
     void ForgetRoom()
     {
         if (phase != 0) { lblStatus.ForeColor = Theme.Red; lblStatus.Text = "Wait for learning to finish, then reset."; holdStatusUntil = DateTime.UtcNow.AddSeconds(5); return; }
-        roomSaved = null; try { File.Delete(RoomFile); } catch { }
+        roomSaved = null; voiceSaved = null; try { File.Delete(RoomFile); File.Delete(VoiceFile); } catch { }
+        if (den != null) den.VoiceProfile = null;
         if (den != null) den.RoomProfile = null;
-        if (pluginOn) { PluginLink.PushProfile(new float[513]); pushedProfile = null; }   // zeros: the plugin's next Learn starts from nothing
+        if (pluginOn) { PluginLink.PushProfile(new float[513]); pushedProfile = null; PluginLink.PushVoice(new float[513]); pushedVoice = null; }   // zeros: the plugin's next Learn starts from nothing
         chkRoom.Checked = false; chkRoom.Enabled = false; btnForget.Enabled = false;
         lblStatus.ForeColor = Theme.Text; lblStatus.Text = "Room profile cleared."; holdStatusUntil = DateTime.UtcNow.AddSeconds(6);
     }
@@ -457,8 +463,8 @@ class MainForm : Form
         Style(opt, chkRoom, "Use my room profile", 16, 100, 204); chkRoom.Enabled = false; chkRoom.CheckedChanged += delegate { if (den != null) den.UseRoom = chkRoom.Checked; };
         btnLearn.Text = "Learn my environment"; btnLearn.SetBounds(228, 99, 204, 28); btnLearn.Click += delegate { StartLearning(); }; opt.Controls.Add(btnLearn);
         Style(opt, chkFree, "Learn in one 90 s step (off: 3 short steps)", 16, 168, 416); chkFree.Checked = true;
-        roomSaved = LoadRoom(); if (roomSaved != null) { chkRoom.Enabled = true; chkRoom.Checked = true; }
-        btnForget.Text = "Reset profile"; btnForget.SetBounds(336, 134, 96, 28); btnForget.Enabled = roomSaved != null; btnForget.Click += delegate { ForgetRoom(); }; opt.Controls.Add(btnForget);
+        voiceSaved = LoadVoice(); roomSaved = LoadRoom(); if (roomSaved != null) { chkRoom.Enabled = true; chkRoom.Checked = true; }
+        btnForget.Text = "Reset profile"; btnForget.SetBounds(336, 134, 96, 28); btnForget.Enabled = roomSaved != null || voiceSaved != null; btnForget.Click += delegate { ForgetRoom(); }; opt.Controls.Add(btnForget);
         Style(opt, chkPlugin, PluginLink.Installed ? "Use the system plugin (Equalizer APO)" : "System plugin not installed", 16, 136, 316); chkPlugin.Enabled = PluginLink.Installed;
         chkPlugin.Checked = PluginLink.Installed; chkPlugin.CheckedChanged += delegate { ApplyMode(); };
 
@@ -548,7 +554,7 @@ class MainForm : Form
 
     void EnterPluginRun()
     {
-        pluginOn = true; PluginLink.ControlOpen(); PluginLink.PushProfile(roomSaved ?? new float[513]); pushedProfile = roomSaved;   // no file = no profile: clear whatever the plugin restored, or its next Learn merges a reset profile back PluginLink.PushVoice(voiceSaved); pushedVoice = voiceSaved; ApplyMode();
+        pluginOn = true; PluginLink.ControlOpen(); PluginLink.PushProfile(roomSaved ?? new float[513]); pushedProfile = roomSaved; PluginLink.PushVoice(voiceSaved ?? new float[513]); pushedVoice = voiceSaved; ApplyMode();   // no file = no profile: clear whatever the plugin restored, or its next Learn merges a reset profile back
     }
 
     bool StopPlugin()
@@ -687,6 +693,7 @@ class MainForm : Form
                 {
                     uint r = PluginLink.LearnResult; phase = 0; btnLearn.On = false; btnLearn.Text = "Learn my environment";
                     if ((r & 1) != 0) { float[] lp = LoadRoom(); if (lp != null) roomSaved = lp; btnForget.Enabled = true; chkRoom.Enabled = true; chkRoom.Checked = true; }   // the plugin wrote the extended profile
+                    if ((r & 2) != 0) { float[] lv = LoadVoice(); if (lv != null) voiceSaved = lv; btnForget.Enabled = true; }
                     if ((r & 4) != 0) chkKeys.Checked = true;
                     lblStatus.ForeColor = (r & 7) == 7 ? Theme.Text : Theme.Red;
                     lblStatus.Text = "Learned in the plugin: room " + ((r & 1) != 0 ? "yes" : "no") + ", voice " + ((r & 2) != 0 ? "yes" : "no") + ", keyboard " + ((r & 4) != 0 ? "yes" : "no") + ".";
@@ -701,7 +708,7 @@ class MainForm : Form
             if (secs > 0) { lblStatus.ForeColor = Theme.Text; lblStatus.Text = StepText[4] + " " + (int)Math.Ceiling(secs) + " s left."; return; }
             phase = 0; bool ok1, ok2, ok3; string m1 = den.FinishRoomLearning(out ok1), m2 = den.FinishVoiceLearning(out ok2), m3 = gate.FinishLearning(out ok3);
             if (ok1) { roomSaved = den.RoomProfile; SaveRoom(roomSaved); btnForget.Enabled = true; chkRoom.Enabled = true; chkRoom.Checked = true; }
-            if (ok2) voiceSaved = den.VoiceProfile;
+            if (ok2) { voiceSaved = den.VoiceProfile; SaveVoice(voiceSaved); btnForget.Enabled = true; }
             if (ok3) { learnSens = gate.KeySens; learnMs = gate.KeyHoldMs; chkKeys.Checked = true; }
             btnLearn.On = false; btnLearn.Text = "Learn my environment";
             lblStatus.ForeColor = (ok1 && ok2) ? Theme.Text : Theme.Red; lblStatus.Text = m1 + " " + m2 + " " + m3; holdStatusUntil = DateTime.UtcNow.AddSeconds(10);
@@ -717,7 +724,7 @@ class MainForm : Form
         else if (phase == 2 && DateTime.UtcNow >= learnUntil)
         {
             bool ok; string vMsg = den.FinishVoiceLearning(out ok); roomMsg += " " + vMsg;
-            if (ok) voiceSaved = den.VoiceProfile;
+            if (ok) { voiceSaved = den.VoiceProfile; SaveVoice(voiceSaved); btnForget.Enabled = true; }
             gate.Learning = true; phase = 3; learnUntil = DateTime.UtcNow.AddSeconds(8);
             lblStatus.ForeColor = Theme.Text; lblStatus.Text = StepText[3];
         }
