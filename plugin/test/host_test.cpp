@@ -156,10 +156,15 @@ int main (int argc, char** argv)
 		a.destroy (); b.destroy ();
 	}
 
-	{   // learn my environment: 5 s quiet + 8 s of key thuds, 10 ms blocks
+	{   // learn my environment: 5 s quiet + 6 s of talking (synthetic harmonic voice) + 8 s of key thuds, 10 ms blocks
 		Plugin p; p.create (dll, 48000); std::mt19937 rng (3); std::uniform_real_distribution<float> u (-0.002f, 0.002f); double lp = 0;
-		size_t N = 48000 * 14; std::vector<float> in (N), out (N); for (auto& f : in) f = u (rng);
-		for (int k = 0; k < 10; k++) for (int i = 0; i < 1440; i++) { lp = 0.6 * lp + (u (rng) * 500); size_t pos = 48000 * 5 + 24000 + (size_t)k * 36000 + i; if (pos < N) in[pos] += (float)(0.15 * lp * std::exp (-i / 576.0)); }
+		size_t N = 48000 * 20; std::vector<float> in (N), out (N); for (auto& f : in) f = u (rng);
+		for (size_t i = 48000 * 5 + 4800; i < 48000 * 11 - 4800; i++)
+		{   // "speech": 140 Hz harmonics up to 3 kHz, syllable-like amplitude modulation, much louder than the room noise
+			double t = (double)i / 48000.0, env = 0.5 + 0.5 * std::sin (2 * 3.14159265 * 3.0 * t), v = 0; for (int h = 1; h <= 21; h++) v += std::sin (2 * 3.14159265 * 140.0 * h * t) / h;
+			in[i] += (float)(0.05 * env * v);
+		}
+		for (int k = 0; k < 10; k++) for (int i = 0; i < 1440; i++) { lp = 0.6 * lp + (u (rng) * 500); size_t pos = 48000 * 11 + 24000 + (size_t)k * 36000 + i; if (pos < N) in[pos] += (float)(0.15 * lp * std::exp (-i / 576.0)); }
 		bool gotRoom = false, gotKeys = false, gotLearnOff = false; double status = -1; Changes start; start.set (104, 1.0);
 		for (size_t pos = 0; pos + 480 <= N; pos += 480)
 		{
@@ -169,6 +174,11 @@ int main (int argc, char** argv)
 		CHECK (status == 1.0, "status parameter reports GPU (got %.1f)", status);
 		CHECK (gotRoom, "learn: room profile switched on after the quiet step");
 		CHECK (gotKeys, "learn: keyboard muting switched on after the typing step");
+		{   // the plugin publishes what it learned (bit 1 room, 2 voice, 4 keyboard) for the app
+			HANDLE h = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorLevels"); unsigned res = 0;
+			if (h) { const unsigned* v = (const unsigned*)MapViewOfFile (h, FILE_MAP_READ, 0, 0, 20); if (v) { res = v[4]; UnmapViewOfFile (v); } CloseHandle (h); }
+			CHECK ((res & 2) != 0, "learn: voice profile learned (result bits %u)", res);
+		}
 		CHECK (gotLearnOff, "learn: the Learn switch returned to off");
 		{   // the learned profile and key tuning must survive a state save/load into a fresh instance
 			MemoryStream ms; p.comp->getState (&ms); int64 sz = 0; ms.seek (0, IBStream::kIBSeekEnd, &sz); ms.seek (0, IBStream::kIBSeekSet, nullptr);

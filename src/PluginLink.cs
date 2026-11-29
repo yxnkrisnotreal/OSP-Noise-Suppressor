@@ -51,7 +51,10 @@ static class PluginLink
             }
             string text = keep.ToString().TrimEnd('\r', '\n') + "\r\n";
             if (on) text += "# OSP Noise Suppressor\r\nVSTPlugin: Library \"" + Plugin + "\"\r\n";
-            File.WriteAllText(Cfg, text, new UTF8Encoding(false));
+            // write a temp file and swap it in: Equalizer APO reloads on every change, and a failed write must never leave the config cut short
+            string tmp = Cfg + ".osp-tmp";
+            try { File.WriteAllText(tmp, text, new UTF8Encoding(false)); File.Replace(tmp, Cfg, null); }
+            finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
             return 0;
         }
         catch { return 1; }
@@ -71,6 +74,7 @@ static class PluginLink
 
     // ---- levels written by the plugin: float in, float out, uint tick (GetTickCount of the last audio block) ----
     static MemoryMappedFile map; static MemoryMappedViewAccessor view;
+    public static uint LearnPhase, LearnResult;   // the plugin's own learning step (0 idle, 1 quiet, 2 voice, 3 keyboard) and what worked (bit 1 room, 2 voice, 4 keyboard)
 
     // false when the plugin is not currently processing audio (no app is using the microphone, or it is switched off)
     public static bool ReadLevels(out float inPeak, out float outPeak)
@@ -80,19 +84,20 @@ static class PluginLink
         {
             try
             {
-                if (view == null) { map = MemoryMappedFile.OpenExisting("Local\\OSPNoiseSuppressorLevels", MemoryMappedFileRights.Read); view = map.CreateViewAccessor(0, 12, MemoryMappedFileAccess.Read); }
+                if (view == null) { map = MemoryMappedFile.OpenExisting("Local\\OSPNoiseSuppressorLevels", MemoryMappedFileRights.Read); view = map.CreateViewAccessor(0, 20, MemoryMappedFileAccess.Read); }
                 uint tick = view.ReadUInt32(8);
-                if (unchecked((uint)Environment.TickCount - tick) < 1000) { inPeak = view.ReadSingle(0); outPeak = view.ReadSingle(4); return true; }
+                if (unchecked((uint)Environment.TickCount - tick) < 1000) { inPeak = view.ReadSingle(0); outPeak = view.ReadSingle(4); LearnPhase = view.ReadUInt32(12); LearnResult = view.ReadUInt32(16); return true; }
             }
             catch { }
             Close();   // stale: the plugin may have restarted with a new block, so look it up again once
         }
+        LearnPhase = LearnResult = 0;   // not live: a step read earlier must not look current (a restarted plugin starts idle)
         return false;
     }
 
     // ---- settings the app sends to the plugin (same layout as AppControl in plugin.cpp): reduceDb 0, flags 4 (1 mouse, 2 keys, 4 room),
     // keySens 8, keyHold 12, learnSeq 16, profileSeq 20, magic 24, profile[513] 28 ----
-    const int CtlSize = 28 + 513 * 4; const uint CtlMagic = 0x4F535031;
+    const int CtlSize = 2084 + 513 * 4; const uint CtlMagic = 0x4F535031;
     static MemoryMappedFile cmap; static MemoryMappedViewAccessor cview;
 
     // Creates (or re-opens, if the plugin still holds the last one) the block the plugin watches.
@@ -121,6 +126,13 @@ static class PluginLink
         if (cview == null || p == null || p.Length != 513) return;
         for (int i = 0; i < 513; i++) cview.Write(28 + i * 4, p[i]);
         cview.Write(20, cview.ReadUInt32(20) + 1);   // last, so the plugin never reads a half-written profile
+    }
+
+    public static void PushVoice(float[] p)
+    {
+        if (cview == null || p == null || p.Length != 513) return;
+        for (int i = 0; i < 513; i++) cview.Write(2084 + i * 4, p[i]);
+        cview.Write(2080, cview.ReadUInt32(2080) + 1);
     }
 
     public static void RequestLearn() { if (cview != null) cview.Write(16, cview.ReadUInt32(16) + 1); }

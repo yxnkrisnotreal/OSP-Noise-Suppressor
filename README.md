@@ -66,7 +66,7 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 
 ### Option A: installer (easiest)
 
-1. Download `OSP-Noise-Suppressor-Setup-v1.5.0.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
+1. Download `OSP-Noise-Suppressor-Setup-v1.5.1.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
 2. Leave **Also install VB-Cable** ticked (it is shown only if VB-Cable is not already installed) and click **Install**. The app installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\OSP Noise Suppressor`, the two Microsoft models are downloaded and verified, and a Start menu shortcut is added.
 3. If you ticked VB-Cable, the installer downloads VB-Audio's official pack from vb-audio.com, checks its SHA-256 and publisher, then opens **VB-Audio's own setup**. It asks for administrator rights, and you click **Install Driver** there. Restart Windows afterwards so the virtual microphone appears.
 4. Open **OSP Noise Suppressor** from the Start menu and follow "Run it" below.
@@ -78,7 +78,7 @@ To remove the app, use Settings, Apps, Installed apps, **OSP Noise Suppressor**,
 ### Option A2: portable zip
 
 1. Install VB-Cable (step 1 below).
-2. Get `OSP-Noise-Suppressor-v1.5.0.zip` from the Releases page and unzip it anywhere.
+2. Get `OSP-Noise-Suppressor-v1.5.1.zip` from the Releases page and unzip it anywhere.
 3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
 4. Run `OSP-Noise-Suppressor.exe` and follow "Run it" below.
 

@@ -302,7 +302,7 @@ class MainForm : Form
     Slider trkDb = new Slider();
     Toggle chkBypass = new Toggle(), chkCpu = new Toggle(), chkClick = new Toggle(), chkKeys = new Toggle();
     ClickGate gate; GhostButton btnLearn = new GhostButton();
-    Toggle chkPlugin = new Toggle(); Label capOut; bool pluginOn; float plugIn, plugOut; float[] pushedProfile;
+    Toggle chkPlugin = new Toggle(); Label capOut; bool pluginOn; float plugIn, plugOut; float[] pushedProfile, pushedVoice, voiceSaved; DateTime learnAsked;
     Toggle chkRoom = new Toggle(); float[] roomSaved;          // room profile is kept in memory only, never written to disk
     float learnSens = 6f; int learnMs = 30; int phase; string roomMsg = ""; DateTime learnUntil, holdStatusUntil;
     CutButton btn = new CutButton();
@@ -357,7 +357,7 @@ class MainForm : Form
         Style(chkRoom, "Use my room profile", 24, 442); chkRoom.Enabled = false; chkRoom.CheckedChanged += delegate { if (den != null) den.UseRoom = chkRoom.Checked; };
         btnLearn.Text = "Learn my environment"; btnLearn.SetBounds(236, 441, 200, 28); btnLearn.Click += delegate { StartLearning(); }; Controls.Add(btnLearn);
         chkPlugin.Text = PluginLink.Installed ? "Use the system plugin (Equalizer APO) instead" : "System plugin not installed"; chkPlugin.SetBounds(24, 480, 412, 26); chkPlugin.Enabled = PluginLink.Installed;
-        chkPlugin.Checked = PluginLink.IsOn(); chkPlugin.CheckedChanged += delegate { ApplyMode(); }; Controls.Add(chkPlugin);
+        chkPlugin.Checked = PluginLink.Installed; chkPlugin.CheckedChanged += delegate { ApplyMode(); }; Controls.Add(chkPlugin);
         btn.Text = "Start"; btn.SetBounds(24, 520, 412, 48); btn.Click += delegate { if (run) Stop(); else if (pluginOn) StopPlugin(); else if (chkPlugin.Checked) StartPlugin(); else Start(); }; Controls.Add(btn);
         FillDevices(); ApplyDb();
         bool cable = false;
@@ -368,7 +368,9 @@ class MainForm : Form
             lblStatus.Cursor = Cursors.Hand; lblStatus.ForeColor = Theme.Red;
             lblStatus.Click += delegate { if (lblStatus.Text.StartsWith("No virtual cable")) Process.Start("https://vb-audio.com/Cable/"); };
         }
-        if (chkPlugin.Checked) EnterPluginRun();   // the plugin line is already in the config (left on by an earlier run): pick it up, Stop turns it off\n        ApplyMode();\n        ui.Interval = 80; ui.Tick += delegate { Tick(); }; ui.Start();
+        if (chkPlugin.Checked && PluginLink.IsOn()) EnterPluginRun();   // the plugin line is already in the config (left on by an earlier run): pick it up, Stop turns it off
+        ApplyMode();
+        ui.Interval = 80; ui.Tick += delegate { Tick(); }; ui.Start();
         FormClosing += delegate { Stop(); if (pluginOn) StopPlugin(); foreach (var c in gpuCounters.Values) c.Dispose(); gpuCounters.Clear(); };
         Shown += delegate { ActiveControl = null; };   // no focus ring until the keyboard is used
     }
@@ -424,7 +426,7 @@ class MainForm : Form
         chkBypass.Enabled = !p; chkCpu.Enabled = !p && !run;
         chkPlugin.Enabled = PluginLink.Installed && !active;
         cmbIn.Enabled = !active;
-        btn.Text = active ? "Stop" : "Start";
+        btn.Text = active ? "Stop" : (p ? "Start (through your microphone)" : "Start (send to the virtual cable)");
     }
 
     void StartPlugin()
@@ -436,7 +438,7 @@ class MainForm : Form
 
     void EnterPluginRun()
     {
-        pluginOn = true; PluginLink.ControlOpen(); PluginLink.PushProfile(roomSaved); pushedProfile = roomSaved; ApplyMode();
+        pluginOn = true; PluginLink.ControlOpen(); PluginLink.PushProfile(roomSaved); pushedProfile = roomSaved; PluginLink.PushVoice(voiceSaved); pushedVoice = voiceSaved; ApplyMode();
     }
 
     bool StopPlugin()
@@ -451,7 +453,7 @@ class MainForm : Form
         if (cmbIn.SelectedIndex < 0 || cmbOut.SelectedIndex < 0) { lblStatus.Text = "No audio devices found."; return; }
         try
         {
-            den = new Denoiser(modelPath, !chkCpu.Checked); gate = new ClickGate(den.Rate); gate.SetKeyboard(learnSens, learnMs); den.RoomProfile = roomSaved; den.UseRoom = chkRoom.Checked; ApplyDb();
+            den = new Denoiser(modelPath, !chkCpu.Checked); gate = new ClickGate(den.Rate); gate.SetKeyboard(learnSens, learnMs); den.RoomProfile = roomSaved; den.VoiceProfile = voiceSaved; den.UseRoom = chkRoom.Checked; ApplyDb();
             cap = new WasapiCapture(ins[cmbIn.SelectedIndex], true, 20);
             capBuf = new BufferedWaveProvider(cap.WaveFormat) { DiscardOnBufferOverflow = true, ReadFully = false, BufferDuration = TimeSpan.FromSeconds(1) };
             cap.DataAvailable += delegate(object s, WaveInEventArgs e) { capBuf.AddSamples(e.Buffer, 0, e.BytesRecorded); };
@@ -534,47 +536,76 @@ class MainForm : Form
         lblRes.Text = "This app   CPU " + cpu.ToString("F0") + "%   GPU " + Math.Min(100, gpu).ToString("F0") + "%   RAM " + (p.WorkingSet64 >> 20) + " MB";
     }
 
-    // Two short steps: 5 s of quiet (learns the room's steady noise), then 8 s of typing/clicking (learns the keyboard gate).
+    // Three short steps: 5 s of quiet (learns the room's steady noise), 6 s of talking (learns your voice so words are not chopped), 8 s of
+    // typing/clicking (learns the keyboard gate). In plugin mode the plugin does the steps itself and this window follows what it reports.
     void StartLearning()
     {
         if (phase != 0) return;
-        holdStatusUntil = DateTime.UtcNow.AddSeconds(14);
+        holdStatusUntil = DateTime.UtcNow.AddSeconds(24);
         if (pluginOn)
-        {   // the plugin does the learning itself (same two steps); this window only starts it and counts the time
-            PluginLink.RequestLearn(); phase = 11; learnUntil = DateTime.UtcNow.AddSeconds(5);
-            btnLearn.On = true; btnLearn.Text = "Listening..."; lblStatus.ForeColor = Theme.Text; lblStatus.Text = "Step 1 of 2: stay quiet for 5 seconds. (Needs an app using the mic.)"; return;
+        {
+            PluginLink.RequestLearn(); phase = 11; learnAsked = DateTime.UtcNow;
+            btnLearn.On = true; btnLearn.Text = "Listening..."; lblStatus.ForeColor = Theme.Text; lblStatus.Text = "Asking the plugin to learn... (an app must be using the mic)"; return;
         }
         if (!run || gate == null) { lblStatus.ForeColor = Theme.Red; lblStatus.Text = "Press Start first, then learn."; return; }
         den.StartRoomLearning(); phase = 1; learnUntil = DateTime.UtcNow.AddSeconds(5);
-        btnLearn.On = true; btnLearn.Text = "Listening..."; lblStatus.ForeColor = Theme.Text; lblStatus.Text = "Step 1 of 2: stay quiet for 5 seconds.";
+        btnLearn.On = true; btnLearn.Text = "Listening..."; lblStatus.ForeColor = Theme.Text; lblStatus.Text = "Step 1 of 3: stay quiet for 5 seconds.";
     }
+
+    static readonly string[] StepText = { "", "Step 1 of 3: stay quiet for 5 seconds.", "Step 2 of 3: talk normally for 6 seconds.", "Step 3 of 3: type and click for 8 seconds. Don't talk." };
 
     void LearnTick()
     {
-        if (phase == 11 && DateTime.UtcNow >= learnUntil) { phase = 12; learnUntil = DateTime.UtcNow.AddSeconds(8); lblStatus.Text = "Step 2 of 2: type and click for 8 seconds. Don't talk."; return; }
-        if (phase == 12 && DateTime.UtcNow >= learnUntil)
-        {
-            phase = 0; btnLearn.On = false; btnLearn.Text = "Learn my environment"; chkRoom.Enabled = true; chkRoom.Checked = true; chkKeys.Checked = true;
-            lblStatus.Text = "Done. The plugin now uses your room profile and keyboard gate."; holdStatusUntil = DateTime.UtcNow.AddSeconds(8); return;
+        if (phase == 11 || phase == 12)
+        {   // plugin mode: the plugin reports its own step; no step is assumed to have worked just because time passed
+            uint pp = PluginLink.LearnPhase;
+            if (phase == 11)
+            {
+                if (pp > 0) phase = 12;
+                else if (DateTime.UtcNow - learnAsked > TimeSpan.FromSeconds(4))
+                {
+                    phase = 0; btnLearn.On = false; btnLearn.Text = "Learn my environment"; lblStatus.ForeColor = Theme.Red;
+                    lblStatus.Text = "The plugin did not start. Open an app that uses the mic (Sound settings, mic test) and try again."; holdStatusUntil = DateTime.UtcNow.AddSeconds(10); return;
+                }
+            }
+            if (phase == 12)
+            {
+                if (pp > 0 && pp < 4) { lblStatus.ForeColor = Theme.Text; lblStatus.Text = StepText[pp]; }
+                else if (pp == 0)
+                {
+                    uint r = PluginLink.LearnResult; phase = 0; btnLearn.On = false; btnLearn.Text = "Learn my environment";
+                    if ((r & 1) != 0) { chkRoom.Enabled = true; chkRoom.Checked = true; }
+                    if ((r & 4) != 0) chkKeys.Checked = true;
+                    lblStatus.ForeColor = (r & 7) == 7 ? Theme.Text : Theme.Red;
+                    lblStatus.Text = "Learned in the plugin: room " + ((r & 1) != 0 ? "yes" : "no") + ", voice " + ((r & 2) != 0 ? "yes" : "no") + ", keyboard " + ((r & 4) != 0 ? "yes" : "no") + ".";
+                    holdStatusUntil = DateTime.UtcNow.AddSeconds(10);
+                }
+            }
+            return;
         }
-        if (phase > 10) return;
         if (phase == 1 && DateTime.UtcNow >= learnUntil)
         {
             bool ok; roomMsg = den.FinishRoomLearning(out ok);
             if (ok) { roomSaved = den.RoomProfile; chkRoom.Enabled = true; chkRoom.Checked = true; }
-            gate.Learning = true; phase = 2; learnUntil = DateTime.UtcNow.AddSeconds(8);
-            lblStatus.ForeColor = Theme.Text; lblStatus.Text = "Step 2 of 2: type and click for 8 seconds. Don't talk.";
+            den.StartVoiceLearning(); phase = 2; learnUntil = DateTime.UtcNow.AddSeconds(6);
+            lblStatus.ForeColor = Theme.Text; lblStatus.Text = StepText[2];
         }
         else if (phase == 2 && DateTime.UtcNow >= learnUntil)
+        {
+            bool ok; string vMsg = den.FinishVoiceLearning(out ok); roomMsg += " " + vMsg;
+            if (ok) voiceSaved = den.VoiceProfile;
+            gate.Learning = true; phase = 3; learnUntil = DateTime.UtcNow.AddSeconds(8);
+            lblStatus.ForeColor = Theme.Text; lblStatus.Text = StepText[3];
+        }
+        else if (phase == 3 && DateTime.UtcNow >= learnUntil)
         {
             phase = 0; bool ok; string keyMsg = gate.FinishLearning(out ok);
             btnLearn.On = false; btnLearn.Text = "Learn my environment";
             if (ok) { learnSens = gate.KeySens; learnMs = gate.KeyHoldMs; chkKeys.Checked = true; }
             lblStatus.ForeColor = Theme.Text; lblStatus.Text = roomMsg + " " + keyMsg;
-            holdStatusUntil = DateTime.UtcNow.AddSeconds(8);
+            holdStatusUntil = DateTime.UtcNow.AddSeconds(10);
         }
     }
-
     void Tick()
     {
         if (phase != 0) LearnTick();
@@ -584,6 +615,7 @@ class MainForm : Form
         {   // plugin mode: send this window's settings to the plugin, show its own before / after levels
             PluginLink.Push(trkDb.Value, chkClick.Checked, chkKeys.Checked, chkRoom.Checked, learnSens, learnMs);
             if (!object.ReferenceEquals(roomSaved, pushedProfile)) { PluginLink.PushProfile(roomSaved); pushedProfile = roomSaved; }
+            if (!object.ReferenceEquals(voiceSaved, pushedVoice)) { PluginLink.PushVoice(voiceSaved); pushedVoice = voiceSaved; }
             float pi, po; bool live = PluginLink.ReadLevels(out pi, out po);
             plugIn = Math.Max(live ? pi : 0, plugIn * 0.8f); plugOut = Math.Max(live ? po : 0, plugOut * 0.8f);
             barIn.Value = Meter(plugIn); barOut.Value = Meter(plugOut);

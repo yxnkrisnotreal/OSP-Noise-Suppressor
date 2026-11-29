@@ -32,6 +32,13 @@ class Denoiser : IDisposable
     public volatile bool UseRoom = true;
     public bool HasRoom { get { return roomProf != null; } }
     public float[] RoomProfile { get { return roomProf; } set { if (value == null || value.Length == bins) roomProf = value; } }   // lets the UI keep it across Stop/Start
+    // Voice profile ("learn my voice"): average speech spectrum while you talk. While the model says speech is present, those bins keep a
+    // minimum gain so word starts and tails are not chopped. Together with the hold below it stops the cutting in and out. Not a retrained network.
+    float[] voice; float voiceSum; double[] voiceAcc; double voiceW; public volatile bool LearningVoice;
+    readonly float[] gs, gm, band;                              // per-bin smoothed gain (fast up, slow down) and this hop's model gain
+    int hold;                                             // hops left in which speech still counts as present (about 150 ms)
+    public bool HasVoice { get { return voice != null; } }
+    public float[] VoiceProfile { get { return voice; } set { if (value == null) { voice = null; voiceSum = 0; } else if (value.Length == bins) { float t = 0; foreach (float v in value) t += v; voice = value; voiceSum = t; } } }
     public volatile float MinGain = 0.03f;                // max suppression, linear
     public double LastMs;                                 // last model run time
     public string DeviceInfo = "";
@@ -57,7 +64,7 @@ class Denoiser : IDisposable
         VerifyModel(modelPath);
         bool hi = modelPath.IndexOf("48k", StringComparison.OrdinalIgnoreCase) >= 0;
         Rate = hi ? 48000 : 16000; win = hi ? 960 : 320; hop = hi ? 512 : 160; fft = hi ? 1024 : 320; bins = fft / 2 + 1; Delay = win - hop;
-        aw = new float[win]; sw = new float[win]; frame = new float[win]; ola = new float[win]; feat = new float[History * bins];
+        aw = new float[win]; sw = new float[win]; frame = new float[win]; ola = new float[win]; feat = new float[History * bins]; gs = new float[bins]; gm = new float[bins]; band = new float[bins];
         for (int n = 0; n < win; n++)
         {   // 16k reference: symmetric Hann; 48k reference: periodic Hann
             double h = hi ? 0.5 - 0.5 * Math.Cos(2 * Math.PI * n / win) : 0.5 - 0.5 * Math.Cos(2 * Math.PI * n / (win - 1));
@@ -100,6 +107,23 @@ class Denoiser : IDisposable
         }
     }
 
+    public void StartVoiceLearning() { lock (roomLock) { voiceAcc = new double[bins]; voiceW = 0; } LearningVoice = true; }
+
+    // Needs about half a second of frames where the model was sure it heard speech.
+    public string FinishVoiceLearning(out bool ok)
+    {
+        LearningVoice = false;
+        lock (roomLock)
+        {
+            if (voiceAcc == null || voiceW < 3) { ok = false; voiceAcc = null; return "Could not learn your voice (speak louder or closer to the mic)."; }
+            var v = new float[bins]; float mx = 0;
+            for (int k = 0; k < bins; k++) { double a = 0; int n = 0; for (int j = Math.Max(0, k - 1); j <= Math.Min(bins - 1, k + 1); j++) { a += voiceAcc[j]; n++; } v[k] = (float)(a / n / voiceW); mx = Math.Max(mx, v[k]); }
+            if (!(mx > 0)) { ok = false; voiceAcc = null; return "Could not learn your voice (the mic sent silence)."; }   // else v / mx = NaN gains
+            for (int k = 0; k < bins; k++) v[k] = k < 2 ? 0f : (float)Math.Sqrt(v[k] / mx);   // relative shape, compressed so quiet consonants count too
+            VoiceProfile = v; voiceAcc = null; ok = true; return "Voice learned.";
+        }
+    }
+
     // Frees the WinML session, its GPU/native memory and the output tensor now, instead of whenever the GC gets to them.
     public void Dispose()
     {
@@ -111,7 +135,7 @@ class Denoiser : IDisposable
     public void Reset()
     {
         for (int i = 0; i < feat.Length; i++) feat[i] = -12f;   // log10(1e-12): silence
-        Array.Clear(frame, 0, win); Array.Clear(ola, 0, win); outQ.Clear(); pend = 0;
+        Array.Clear(frame, 0, win); Array.Clear(ola, 0, win); outQ.Clear(); pend = 0; Array.Clear(gs, 0, bins); hold = 0;
     }
 
     // Feed samples at Rate; cleaned samples (same count, lagging by Delay) come out of Drain.
@@ -152,15 +176,27 @@ class Denoiser : IDisposable
             var view = outTensor.GetAsVectorView();
             int baseIdx = view.Count - bins;                  // newest frame = last `bins` values
             LastMs = sw0.Elapsed.TotalMilliseconds;
-            float[] prof = roomProf; bool useRoom = prof != null && UseRoom;
+            float[] prof = roomProf; bool useRoom = prof != null && UseRoom; float[] vn = voice;
+            for (int k = 0; k < bins; k++) gm[k] = Math.Min(1f, view[baseIdx + k]);
+            // is there speech? the model keeps the harmonics of a voice and shuts everything else, so look at its strongest quarter of bins between
+            // 190 Hz and 4.5 kHz (48 kHz model): close to 1 when someone talks, low for steady noise
+            int a = bins * 4 / 513, b = bins * 96 / 513, n = b - a + 1; Array.Copy(gm, a, band, 0, n); Array.Sort(band, 0, n);
+            float sc = 0; int q = Math.Max(1, n / 4); for (int i = n - q; i < n; i++) sc += band[i];
+            float score = sc / q;
+            if (score > 0.50f) hold = 14; else if (hold > 0) hold--;
+            bool speech = hold > 0; float rho = speech ? 0.92f : 0.70f;
+            // while learning, every hop counts in proportion to how sure the model is that it hears speech (nothing below 0.2)
+            if (LearningVoice && score > 0.20f) lock (roomLock) { if (voiceAcc != null) { float wt = score - 0.20f; for (int k = 0; k < bins; k++) voiceAcc[k] += wt * (re[k] * re[k] + im[k] * im[k]); voiceW += wt; } }
             for (int k = 0; k < bins; k++)
             {
-                float g = Math.Min(1f, view[baseIdx + k]);
+                float g = gm[k];
                 float pin = re[k] * re[k] + im[k] * im[k];
                 if (LearningRoom) lock (roomLock) { if (roomSum != null) { roomSum[k] += pin; if (k == 0) roomFrames++; } }
-                // personal pass: subtract this room's steady noise from what the model left (over-subtraction 1.2, floor -10 dB)
-                if (useRoom) g *= (float)Math.Sqrt(Math.Max(0.1, 1.0 - 1.2 * prof[k] / Math.Max(pin, 1e-12f)));
-                g = Math.Max(MinGain, g);
+                if (speech && vn != null) g = Math.Max(g, 0.45f * vn[k]);   // keep your voice's bins open while you are talking
+                // personal pass: subtract this room's steady noise from what the model left (over-subtraction 1.2, floor -10 dB); not while you talk, it eats quiet speech
+                if (useRoom && !speech) g *= (float)Math.Sqrt(Math.Max(0.1, 1.0 - 1.2 * prof[k] / Math.Max(pin, 1e-12f)));
+                if (g >= gs[k]) gs[k] = g; else gs[k] = gs[k] * rho + g * (1 - rho);   // opens at once, closes gradually
+                g = Math.Max(MinGain, gs[k]);
                 re[k] *= g; im[k] *= g;
             }
         }

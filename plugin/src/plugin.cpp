@@ -38,7 +38,7 @@ std::wstring findModel ()
 
 // Level meter for the OSP app: two peak values (before / after denoising) plus a timestamp, in a named shared-memory block. No audio is shared.
 // Same-session read access for everyone; only this process writes. shortcut: several plugin instances share one block (last writer wins), fine for one mic.
-struct SharedLevels { volatile float in, out; volatile DWORD tick; };
+struct SharedLevels { volatile float in, out; volatile DWORD tick; volatile uint32_t learnPhase, learnResult; };   // learnPhase: 0 idle, 1 quiet, 2 voice, 3 keyboard; result bits: 1 room, 2 voice, 4 keyboard
 struct LevelBlock
 {
 	HANDLE map = nullptr; SharedLevels* v = nullptr;
@@ -51,12 +51,12 @@ struct LevelBlock
 		if (map) v = (SharedLevels*)MapViewOfFile (map, FILE_MAP_WRITE, 0, 0, sizeof (SharedLevels));
 	}
 	~LevelBlock () { if (v) UnmapViewOfFile ((void*)v); if (map) CloseHandle (map); }
-	void put (float in, float out) { if (v) { v->in = in; v->out = out; v->tick = GetTickCount (); } }
+	void put (float in, float out, uint32_t phase, uint32_t result) { if (v) { v->in = in; v->out = out; v->learnPhase = phase; v->learnResult = result; v->tick = GetTickCount (); } }
 };
 
 // Settings from the OSP app (optional): the app creates this block while it runs the plugin, and the plugin follows it: reduction, mouse/keyboard
 // gate, room profile and "learn" requests, so the app's controls drive the same engine. Layout must match PluginLink.cs. Values are clamped here.
-struct AppControl { volatile float reduceDb; volatile uint32_t flags; volatile float keySens; volatile int32_t keyHold; volatile uint32_t learnSeq, profileSeq, magic; volatile float profile[513]; };
+struct AppControl { volatile float reduceDb; volatile uint32_t flags; volatile float keySens; volatile int32_t keyHold; volatile uint32_t learnSeq, profileSeq, magic; volatile float profile[513]; volatile uint32_t voiceSeq; volatile float voice[513]; };
 constexpr uint32_t kCtlMagic = 0x4F535031;
 
 // streaming linear resampler (host rate <-> 48 kHz). shortcut: no anti-alias filter, fine for 44.1/48/32 kHz, aliases when downsampling from 96 kHz+
@@ -151,7 +151,7 @@ public:
 			for (int i = 0; i < n; i++) o[i] = i < have ? host[head + i] : 0.f;   // underrun -> silence, never garbage
 		}
 		float pin = 0.f, pout = 0.f; for (int i = 0; i < n; i++) { pin = std::max (pin, std::fabs (mono[i])); pout = std::max (pout, std::fabs (out.channelBuffers32[0][i])); }
-		levels.put (pin, pout);
+		levels.put (pin, pout, (uint32_t)phase, learnResult);
 		head += std::min (n, have); if (head > 16384) { host.erase (host.begin (), host.begin () + head); head = 0; }
 		out.silenceFlags = 0;
 		learnTick (n, d.outputParameterChanges);
@@ -183,7 +183,7 @@ public:
 
 private:
 	LevelBlock levels;
-	HANDLE ctlMap = nullptr; const AppControl* ctl = nullptr; DWORD ctlTry = 0; uint32_t seenLearn = 0, seenProfile = 0, seenFlags = 0xFFFFFFFF; float seenReduce = -1.f, seenSens = -1.f; int32_t seenHold = -1;
+	HANDLE ctlMap = nullptr; const AppControl* ctl = nullptr; DWORD ctlTry = 0; uint32_t learnResult = 0, seenVoice = 0, seenLearn = 0, seenProfile = 0, seenFlags = 0xFFFFFFFF; float seenReduce = -1.f, seenSens = -1.f; int32_t seenHold = -1;
 
 	void pollApp (IParameterChanges* out)
 	{
@@ -207,8 +207,15 @@ private:
 			for (int i = 0; i < osp::Denoiser::Bins; i++) { p[i] = ctl->profile[i]; if (!std::isfinite (p[i]) || p[i] < 0.f) ok = false; }
 			if (ok && den.isReady ()) den.setRoomProfile (p);
 		}
+		uint32_t vs = ctl->voiceSeq;
+		if (vs != seenVoice)
+		{
+			seenVoice = vs; std::vector<float> v (osp::Denoiser::Bins); bool ok = true;
+			for (int i = 0; i < osp::Denoiser::Bins; i++) { v[i] = ctl->voice[i]; if (!std::isfinite (v[i]) || v[i] < 0.f || v[i] > 1.f) ok = false; }
+			if (ok && den.isReady ()) den.setVoiceProfile (v);
+		}
 		uint32_t ls = ctl->learnSeq;
-		if (ls != seenLearn) { seenLearn = ls; if (phase == 0 && den.isReady ()) { den.startRoomLearning (); phase = 1; left = (int64)(5 * rate); } }
+		if (ls != seenLearn) { seenLearn = ls; if (phase == 0 && den.isReady ()) { learnResult = 0; den.startRoomLearning (); phase = 1; left = (int64)(5 * rate); } }
 	}
 	uint32 primeSamples () const { return (uint32)std::ceil ((osp::Denoiser::Hop + 64) * rate / 48000.0); }   // output FIFO head start: one hop plus margin
 	void setReduction (double norm) { reductionDb = 6.0 + 54.0 * std::min (1.0, std::max (0.0, norm)); den.minGain = (float)std::pow (10.0, -reductionDb / 20.0); }
@@ -226,7 +233,7 @@ private:
 				case kMouse: mouse = v > 0.5; break;
 				case kKeys: keys = v > 0.5; break;
 				case kRoom: den.useRoom = v > 0.5; break;
-				case kLearn: if (v > 0.5 && phase == 0 && den.isReady ()) { den.startRoomLearning (); phase = 1; left = (int64)(5 * rate); } break;
+				case kLearn: if (v > 0.5 && phase == 0 && den.isReady ()) { learnResult = 0; den.startRoomLearning (); phase = 1; left = (int64)(5 * rate); } break;
 			}
 		}
 	}
@@ -237,13 +244,18 @@ private:
 		if (phase == 0) return;
 		left -= n; if (left > 0) return;
 		if (phase == 1)
-		{
-			if (den.finishRoomLearning ()) { den.useRoom = true; send (out, kRoom, 1.0); }
-			gate.learning = true; phase = 2; left = (int64)(8 * rate);
+		{   // quiet -> room profile, then 6 s of talking for the voice profile
+			if (den.finishRoomLearning ()) { den.useRoom = true; learnResult |= 1; send (out, kRoom, 1.0); }
+			den.startVoiceLearning (); phase = 2; left = (int64)(6 * rate);
+		}
+		else if (phase == 2)
+		{   // then 8 s of typing for the keyboard gate
+			if (den.finishVoiceLearning ()) learnResult |= 2;
+			gate.learning = true; phase = 3; left = (int64)(8 * rate);
 		}
 		else
 		{
-			if (gate.finishLearning ()) { keySens = gate.keySens; keyHold = gate.keyHoldMs; keys = true; send (out, kKeys, 1.0); }
+			if (gate.finishLearning ()) { keySens = gate.keySens; keyHold = gate.keyHoldMs; keys = true; learnResult |= 4; send (out, kKeys, 1.0); }
 			phase = 0; send (out, kLearn, 0.0);
 		}
 	}
