@@ -329,6 +329,35 @@ class Dropdown : Control
     }
 }
 
+// Tray menu drawn in the app's look: dark panel, hairline border and separators, soft rounded hover, red check mark.
+class MenuSkin : ToolStripProfessionalRenderer
+{
+    public MenuSkin() { RoundedEdges = false; }
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(Theme.Panel); }
+    protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) { using (var p = new Pen(Theme.Line)) e.Graphics.DrawRectangle(p, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1); }
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        if (!e.Item.Selected || !e.Item.Enabled) return;
+        var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var b = new SolidBrush(Theme.Line)) Theme.Fill(g, b, new Rectangle(4, 1, e.Item.Width - 9, e.Item.Height - 3), Theme.R);
+    }
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, e.TextRectangle, e.Item.Enabled ? Theme.Text : Theme.Muted, e.TextFormat);
+    }
+    protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+    {
+        var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        int cx = e.ImageRectangle.X + e.ImageRectangle.Width / 2, cy = e.Item.Height / 2;
+        using (var p = new Pen(e.Item.Enabled ? Theme.Red : Theme.Muted, 1.8f)) g.DrawLines(p, new[] { new Point(cx - 4, cy), new Point(cx - 1, cy + 3), new Point(cx + 5, cy - 4) });
+    }
+    protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+    {
+        using (var p = new Pen(Theme.Line)) e.Graphics.DrawLine(p, 10, e.Item.Height / 2, e.Item.Width - 11, e.Item.Height / 2);
+    }
+}
+
 // Small outlined button; filled while On.
 class GhostButton : Button
 {
@@ -459,7 +488,9 @@ class MainForm : Form
 
     void ShowTrayMenu()
     {   // quick controls: same menu for left and right click
-        var m = new ContextMenuStrip(); bool on = run || pluginOn;
+        var m = new ContextMenuStrip { Renderer = new MenuSkin(), BackColor = Theme.Panel, Font = Font, Padding = new Padding(0, 4, 0, 4) }; bool on = run || pluginOn;
+        // Windows 11: small rounded corners and a border in the app's line colour (ignored on older Windows)
+        m.HandleCreated += delegate { int round = 3, line = Theme.Line.R | Theme.Line.G << 8 | Theme.Line.B << 16; DwmSetWindowAttribute(m.Handle, 33, ref round, 4); DwmSetWindowAttribute(m.Handle, 34, ref line, 4); };
         m.Items.Add("Open window", null, delegate { ShowFromTray(); });
         m.Items.Add(on ? "Stop" : "Start", null, delegate { if (btn.Enabled) btn.PerformClick(); });
         m.Items.Add(new ToolStripSeparator());
@@ -471,6 +502,7 @@ class MainForm : Form
         m.Items.Add("Less (-5 dB)", null, delegate { trkDb.Value -= 5; });
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Exit", null, delegate { exiting = true; Close(); });
+        foreach (ToolStripItem it in m.Items) if (it is ToolStripMenuItem) it.Padding = new Padding(0, 3, 0, 3);
         m.Closed += delegate { BeginInvoke((Action)delegate { m.Dispose(); }); };
         tray.ContextMenuStrip = m;
         typeof(NotifyIcon).GetMethod("ShowContextMenu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(tray, null);   // the supported way to pop it up so it also dismisses on an outside click
