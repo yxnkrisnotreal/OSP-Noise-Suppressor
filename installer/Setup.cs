@@ -14,7 +14,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-// OSP Noise Suppressor installer. Per-user (no admin) for the app itself: copies it to %LOCALAPPDATA%\Programs, downloads and
+// Stillvoice installer. Per-user (no admin) for the app itself: copies it to %LOCALAPPDATA%\Programs, downloads and
 // verifies Microsoft's NSNet2 models, adds a Start Menu shortcut and an "Apps & features" uninstall entry.
 // Optionally (checkbox, off in silent mode unless /VBCABLE) it also fetches VB-Audio's official VB-Cable pack from vb-audio.com,
 // checks its SHA-256 and publisher, and opens VB-Audio's own setup (which asks for administrator rights itself).
@@ -23,7 +23,7 @@ using Microsoft.Win32;
 //        Uninstall.exe /uninstall [/S]        remove the app (VB-Cable is shared with other programs, so it is left alone)
 static class Setup
 {
-    const string Version = "1.6.9", AppName = "OSP Noise Suppressor", Exe = "OSP-Noise-Suppressor.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OSPNoiseSuppressor";
+    public const string Version = "1.7.0", AppName = "OSP Noise Suppressor", Brand = "Stillvoice", Exe = "OSP-Noise-Suppressor.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OSPNoiseSuppressor";
     const string VbUrl = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip", VbSha = "BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90", VbSetup = "VBCABLE_Setup_x64.exe", VbSetupSha = "734C35DFA6D98F48782A451633CEB471166EC70D60482FD89A1123D0EE3C4F41";
     static readonly string[][] Models =
     {   // file, url, pinned SHA-256 (same pins as the app itself)
@@ -33,7 +33,8 @@ static class Setup
     const string PluginDir = @"vst3\OSP Noise Suppressor.vst3\Contents\x86_64-win", PluginFile = "OSP Noise Suppressor.vst3", EqCfg = @"C:\Program Files\EqualizerAPO\config\config.txt";
     public static string PluginNote;
     static readonly string[] Payload = { Exe, "NAudio.Core.dll", "NAudio.Wasapi.dll" };
-    static string StartMenuLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); } }
+    static string OldStartMenuLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); } }   // the shortcut from before the Stillvoice rename
+    static string StartMenuLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Brand + ".lnk"); } }
     public static string VbNote;            // set when the optional VB-Cable step ran (success or why it didn't finish)
     public static bool NeedsRestart;
 
@@ -104,7 +105,7 @@ static class Setup
             string un = Path.Combine(dir, "Uninstall.exe"); File.Copy(Application.ExecutablePath, un, true); string target = Path.Combine(dir, Exe);   // written first, so a failed download still leaves a working uninstall entry
             using (var k = Registry.CurrentUser.CreateSubKey(UnKey))
             {
-                k.SetValue("DisplayName", AppName); k.SetValue("DisplayVersion", Version); k.SetValue("Publisher", "yxnkrisnotreal");
+                k.SetValue("DisplayName", Brand); k.SetValue("DisplayVersion", Version); k.SetValue("Publisher", "yxnkrisnotreal");
                 k.SetValue("InstallLocation", dir); k.SetValue("DisplayIcon", target); k.SetValue("UninstallString", "\"" + un + "\" /uninstall");
                 k.SetValue("URLInfoAbout", "https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor"); k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }
@@ -133,6 +134,7 @@ static class Setup
             catch (IOException) { PluginNote = "The plugin was in use, so it was not updated: switch it off in the app and run the installer again."; }
             noPlugin:
             progress("Adding shortcut...", 78);
+            try { if (File.Exists(OldStartMenuLink)) File.Delete(OldStartMenuLink); } catch { }
             Type sh = Type.GetTypeFromProgID("WScript.Shell"); object shell = Activator.CreateInstance(sh);
             object lnk = sh.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { StartMenuLink });
             Type lt = lnk.GetType();
@@ -200,10 +202,10 @@ static class Setup
         string dir = Path.GetFullPath(exeDir).TrimEnd('\\');
         if (loc == null || !string.Equals(Path.GetFullPath(loc).TrimEnd('\\'), dir, StringComparison.OrdinalIgnoreCase) || !File.Exists(Path.Combine(dir, Exe)))
         {
-            if (!silent) MessageBox.Show("Nothing was removed. Run Uninstall from Settings, Apps, Installed apps (it must run from the install folder).", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (!silent) MessageBox.Show("Nothing was removed. Run Uninstall from Settings, Apps, Installed apps (it must run from the install folder).", Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 1;
         }
-        if (!silent && MessageBox.Show("Remove " + AppName + " from this PC?\n\n(VB-Cable, if you installed it, is left in place because other programs may use it.)", AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 1;
+        if (!silent && MessageBox.Show("Remove " + Brand + " from this PC?\n\n(VB-Cable, if you installed it, is left in place because other programs may use it.)", Brand, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 1;
         foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Exe))) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
         // the plugin: if our line is still in Equalizer APO's config (app killed or closed while on), take it out first, while the app is still
         // here: its own "--plugin off" helper does that edit with administrator rights (Windows asks). Without that, Equalizer APO would point at deleted files.
@@ -213,7 +215,7 @@ static class Setup
             try { using (var p = Process.Start(new ProcessStartInfo(Path.Combine(dir, Exe), "--plugin off") { Verb = "runas", UseShellExecute = true })) p.WaitForExit(); } catch { }   // No on the UAC prompt lands here
             if (PluginLineOn()) note = "\n\nThe plugin line is still in Equalizer APO's config (" + EqCfg + "), so the plugin files were left in place. Remove the line with \"" + PluginFile + "\" from that file (as administrator), then delete " + Path.Combine(dir, "vst3") + ".";
         }
-        try { if (File.Exists(StartMenuLink)) File.Delete(StartMenuLink); } catch { }
+        try { if (File.Exists(StartMenuLink)) File.Delete(StartMenuLink); if (File.Exists(OldStartMenuLink)) File.Delete(OldStartMenuLink); } catch { }
         Registry.CurrentUser.DeleteSubKeyTree(UnKey, false);
         using (var rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) { if (rk != null) rk.DeleteValue(AppName, false); }   // the app's "Start with Windows" entry
         // delete only the files this installer wrote (plus the test log), never the whole folder
@@ -227,7 +229,7 @@ static class Setup
         }
         // this exe is the running Uninstall.exe, so a helper removes it afterwards, then the folder only if nothing else is in it
         Process.Start(new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 >nul & del /f /q \"" + Path.Combine(dir, "Uninstall.exe") + "\" & rd \"" + dir + "\"") { CreateNoWindow = true, UseShellExecute = false });
-        if (!silent) MessageBox.Show(AppName + " was removed." + note, AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (!silent) MessageBox.Show(Brand + " was removed." + note, Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
         return 0;
     }
 
@@ -249,44 +251,100 @@ static class Setup
     }
 }
 
+// Primary button and pill switch in the app's look (the installer is a separate program, so it carries its own small copies).
+class PrimaryButton : Button
+{
+    bool hot, down;
+    public PrimaryButton() { SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); FlatStyle = FlatStyle.Flat; Cursor = Cursors.Hand; }
+    protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { hot = down = false; Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+    protected override void OnTextChanged(EventArgs e) { Invalidate(); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; g.Clear(SetupForm.Bg); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        Color fill = !Enabled ? SetupForm.Panel : SetupForm.Shade(SetupForm.Accent, down ? 0.3 : hot ? 0.15 : 0);
+        SetupForm.Fill(g, fill, new Rectangle(0, 0, Width - 1, Height - 1), 24);
+        if (Focused) using (var p = new Pen(SetupForm.Bg, 1.5f)) using (var path = SetupForm.Round(new Rectangle(4, 4, Width - 9, Height - 9), 16)) g.DrawPath(p, path);
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle, Enabled ? SetupForm.Bg : SetupForm.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+}
+
+class Pill : CheckBox
+{   // label on the left, switch on the right
+    public Pill() { SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true); Cursor = Cursors.Hand; }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; g.Clear(SetupForm.Bg); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        int cy = Height / 2; var track = new Rectangle(Width - 40, cy - 10, 36, 20);
+        SetupForm.Fill(g, !Enabled ? SetupForm.Panel : Checked ? SetupForm.Accent : SetupForm.Line, track, 20);
+        using (var b = new SolidBrush(!Enabled ? SetupForm.Muted : Checked ? SetupForm.Bg : SetupForm.Text_)) g.FillEllipse(b, track.X + (Checked ? 19 : 3), cy - 7, 14, 14);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width - 48, Height), Enabled ? SetupForm.Text_ : SetupForm.Muted, TextFormatFlags.NoPadding | TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        if (Focused) using (var p = new Pen(SetupForm.Text_, 1.5f)) using (var path = SetupForm.Round(new Rectangle(track.X - 3, cy - 13, 42, 26), 26)) g.DrawPath(p, path);
+    }
+}
+
 class SetupForm : Form
 {
-    static readonly Color Bg = Color.FromArgb(14, 15, 17), Panel = Color.FromArgb(24, 25, 28), Text_ = Color.FromArgb(233, 234, 236), Muted = Color.FromArgb(141, 144, 151), Red = Color.FromArgb(237, 28, 36);
+    // the app's default Stillvoice theme: ink blue with a teal accent, coral for errors
+    public static readonly Color Bg = Color.FromArgb(11, 18, 32), Card = Color.FromArgb(17, 27, 44), Panel = Color.FromArgb(26, 39, 64), Line = Color.FromArgb(42, 58, 86), Text_ = Color.FromArgb(230, 237, 245), Muted = Color.FromArgb(143, 163, 186), Accent = Color.FromArgb(79, 209, 197), Error = Color.FromArgb(255, 138, 128);
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
-    readonly string dir; int pct; Label status = new Label(), path = new Label(); Button go = new Button(); CheckBox vb = new CheckBox(); bool done, installing;
+    readonly string dir; int pct; Label status; Button go = new PrimaryButton(); CheckBox vb = new Pill(); bool done, installing;
+    static readonly Rectangle Info = new Rectangle(24, 92, 432, 100), Bar = new Rectangle(24, 322, 432, 6);
+
+    public static Color Shade(Color c, double t) { return Color.FromArgb((int)(c.R * (1 - t)), (int)(c.G * (1 - t)), (int)(c.B * (1 - t))); }
+    public static System.Drawing.Drawing2D.GraphicsPath Round(Rectangle r, int d)
+    {
+        var p = new System.Drawing.Drawing2D.GraphicsPath(); d = Math.Max(1, Math.Min(d, Math.Min(r.Width, r.Height)));
+        p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure(); return p;
+    }
+    public static void Fill(Graphics g, Color c, Rectangle r, int d) { using (var b = new SolidBrush(c)) using (var p = Round(r, d)) g.FillPath(b, p); }
+
+    // Labels pad their text by 2 px, so they sit 2 px left of where their text should start.
+    Label Lbl(string text, Color fore, Color back, int x, int y, int w, int h)
+    {
+        var l = new Label { Text = text, ForeColor = fore, BackColor = back, AutoSize = false, UseMnemonic = false }; l.SetBounds(x - 2, y, w + 2, h); Controls.Add(l); return l;
+    }
 
     public SetupForm(string dir)
     {
-        this.dir = dir; Text = "OSP Noise Suppressor Setup"; ClientSize = new Size(460, 350); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
+        this.dir = dir; Text = Setup.Brand + " Setup"; ClientSize = new Size(480, 400); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
         BackColor = Bg; ForeColor = Text_; Font = new Font("Segoe UI", 9f); DoubleBuffered = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-        var title = new Label { Text = "OSP Noise Suppressor", Font = new Font("Segoe UI Semibold", 17f), ForeColor = Text_, BackColor = Bg, AutoSize = false }; title.SetBounds(24, 24, 412, 34); Controls.Add(title);
-        var sub = new Label { Text = "Version 1.6.9. AI noise suppression for your microphone, on your GPU.", ForeColor = Muted, BackColor = Bg, AutoSize = false }; sub.SetBounds(24, 60, 412, 20); Controls.Add(sub);
-        path.Text = "Installs for your user only, to:\n" + dir; path.ForeColor = Muted; path.BackColor = Bg; path.SetBounds(24, 100, 412, 36); Controls.Add(path);
-        var note = new Label { Text = "It downloads Microsoft's two noise-suppression models (about 35 MB) and checks them against known hashes.", ForeColor = Muted, BackColor = Bg, AutoSize = false }; note.SetBounds(24, 142, 412, 34); Controls.Add(note);
-        var vbNote = new Label { ForeColor = Muted, BackColor = Bg, AutoSize = false }; vbNote.SetBounds(46, 214, 390, 34); Controls.Add(vbNote);
-        if (Setup.VbCableInstalled) { vbNote.SetBounds(24, 190, 412, 20); vbNote.Text = "VB-Cable (the virtual microphone) is already installed."; }
+        // header: logo (painted), name, one line about it
+        Lbl(Setup.Brand, Text_, Bg, 68, 20, 388, 30).Font = new Font("Segoe UI Semibold", 15f);
+        Lbl("Version 1.7.0. AI noise suppression for your microphone, on your GPU.", Muted, Bg, 68, 52, 388, 20);
+        // info card (painted): where it goes and what it downloads
+        Lbl("Installs for your user only, to:\n" + dir, Muted, Card, 40, 104, 400, 36);
+        Lbl("It downloads Microsoft's two noise-suppression models (about 35 MB) and checks them against known hashes.", Muted, Card, 40, 146, 400, 34);
+        if (Setup.VbCableInstalled) Lbl("VB-Cable (the virtual microphone) is already installed.", Muted, Bg, 24, 212, 432, 20);
         else
         {
-            vb.Text = "Also install VB-Cable, the virtual microphone"; vb.Checked = true; vb.SetBounds(24, 188, 412, 24); vb.ForeColor = Text_; vb.BackColor = Bg; Controls.Add(vb);
-            vbNote.Text = "Discord, OBS and other apps need it to use the cleaned audio. It comes from vb-audio.com (free for personal use) and asks for administrator rights.";
+            vb.Text = "Also install VB-Cable, the virtual microphone"; vb.Checked = true; vb.SetBounds(24, 206, 432, 28); Controls.Add(vb);
+            Lbl("Discord, OBS and other apps need it to use the cleaned audio. It comes from vb-audio.com (free for personal use) and asks for administrator rights.", Muted, Bg, 24, 236, 432, 34);
         }
-        status.SetBounds(24, 254, 412, 34); status.ForeColor = Text_; status.BackColor = Bg; Controls.Add(status);
-        go.Text = "Install"; go.SetBounds(24, 300, 412, 40); go.FlatStyle = FlatStyle.Flat; go.FlatAppearance.BorderSize = 0; go.BackColor = Red; go.ForeColor = Text_; go.Font = new Font("Segoe UI Semibold", 11f); go.Cursor = Cursors.Hand;
+        status = Lbl("", Text_, Bg, 24, 280, 432, 34);
+        go.Text = "Install"; go.SetBounds(24, 340, 432, 44); go.Font = new Font("Segoe UI Semibold", 11f);
         go.Click += delegate { if (done) { Process.Start(Path.Combine(dir, "OSP-Noise-Suppressor.exe")); Close(); } else Run(); }; Controls.Add(go);
+        AcceptButton = go; Shown += delegate { ActiveControl = null; };   // Enter installs; no focus ring until the keyboard is used
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e) { if (installing) { e.Cancel = true; return; } base.OnFormClosing(e); }   // closing mid-install would leave a half-installed app
 
     void Post(Action a) { try { if (IsHandleCreated) BeginInvoke(a); } catch { } }
 
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); int on = 1, col = 0x110F0E; DwmSetWindowAttribute(Handle, 20, ref on, 4); DwmSetWindowAttribute(Handle, 35, ref col, 4); }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); int on = 1, col = 0x20120B; DwmSetWindowAttribute(Handle, 20, ref on, 4); DwmSetWindowAttribute(Handle, 35, ref col, 4); }
 
     protected override void OnPaint(PaintEventArgs e)
-    {   // progress bar
+    {   // logo, info card, progress bar
         base.OnPaint(e); var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using (var b = new SolidBrush(Panel)) g.FillRectangle(b, 24, 290, 412, 4);
-        using (var b = new SolidBrush(Red)) g.FillRectangle(b, 24, 290, 412 * pct / 100, 4);
+        if (Icon != null) g.DrawIcon(Icon, new Rectangle(24, 26, 32, 32));
+        Fill(g, Card, Info, 24);
+        using (var p = new Pen(Shade(Line, 0.3))) using (var edge = Round(new Rectangle(Info.X, Info.Y, Info.Width - 1, Info.Height - 1), 24)) g.DrawPath(p, edge);
+        Fill(g, Panel, Bar, Bar.Height);
+        if (pct > 0) Fill(g, Accent, new Rectangle(Bar.X, Bar.Y, Math.Max(Bar.Height, Bar.Width * pct / 100), Bar.Height), Bar.Height);
     }
 
     void Run()
@@ -294,16 +352,16 @@ class SetupForm : Form
         installing = true; go.Enabled = false; vb.Enabled = false; go.Text = "Installing..."; bool wantVb = vb.Visible && vb.Checked;
         var t = new Thread(delegate()
         {
-            string err = Setup.Install(dir, wantVb, delegate(string s, int p) { Post(delegate { status.Text = s; pct = p; Invalidate(new Rectangle(0, 284, Width, 14)); }); });
+            string err = Setup.Install(dir, wantVb, delegate(string s, int p) { Post(delegate { status.Text = s; pct = p; Invalidate(new Rectangle(0, Bar.Y - 2, Width, Bar.Height + 4)); }); });
             Post(delegate
             {
                 installing = false; go.Enabled = true;
                 if (err == null)
                 {
-                    done = true; go.Text = "Launch OSP Noise Suppressor";
+                    done = true; go.Text = "Launch " + Setup.Brand;
                     status.Text = "Installed. It is in your Start menu." + (Setup.VbNote != null ? " " + Setup.VbNote : "") + (Setup.PluginNote != null ? " " + Setup.PluginNote : "") + (Setup.NeedsRestart ? " Restart Windows to finish VB-Cable." : "");
                 }
-                else { go.Text = "Try again"; vb.Enabled = true; status.ForeColor = Red; status.Text = err; }
+                else { go.Text = "Try again"; vb.Enabled = true; status.ForeColor = Error; status.Text = err; }
             });
         }); t.IsBackground = true; t.Start();
     }

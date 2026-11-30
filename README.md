@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/logo.png" width="120" alt="OSP Noise Suppressor logo">
+<img src="assets/logo.png" width="120" alt="Stillvoice logo">
 
-# OSP Noise Suppressor
+# Stillvoice
 
 **Real-time AI noise suppression for your microphone, running on your GPU.**
 Fans, AC hum and mouse or keyboard clicks, gone before they reach Discord, OBS or your call.
@@ -16,9 +16,11 @@ Fans, AC hum and mouse or keyboard clicks, gone before they reach Discord, OBS o
 
 [**Download**](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases/latest) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Build from source](#build-from-source)
 
-<img src="docs/screenshot.png" width="360" alt="Screenshot of the app">
+<img src="docs/screenshot.png" width="640" alt="Screenshot of the app">
 
 </div>
+
+> Stillvoice was previously called OSP Noise Suppressor. The files and folders it uses keep the old name, so your saved profiles and settings carry over.
 
 > This app is 100% vibe coded. I made it for personal use and figured I would share the source code for anyone who wants to build upon it.
 
@@ -73,6 +75,7 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 | 🖥️ **CPU fallback** | No suitable GPU? Switch the model to run on the CPU. |
 | 📊 **Resources button** | Shows this app's CPU, GPU and RAM use. |
 | 🔌 **VST3 plugin (experimental)** | The same suppression as a system-wide effect for Equalizer APO. |
+| 🎨 **Themes** | Ships with Stillvoice (calm blue-slate and teal) and Classic. Edit the colors, save your own, or import themes other people share. |
 | 🌑 **Dark, modern UI** | Plain Windows Forms drawn by hand, no web view and no heavy runtime. |
 
 ## Requirements
@@ -86,19 +89,19 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 
 ### Option A: installer (easiest)
 
-1. Download the latest `OSP-Noise-Suppressor-Setup-*.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases/latest) and run it.
+1. Download the latest `Stillvoice-Setup-v*.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases/latest) and run it.
 2. Leave **Also install VB-Cable** ticked (it is shown only if VB-Cable is not already installed) and click **Install**. The app installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\OSP Noise Suppressor`, the two Microsoft models are downloaded and verified, and a Start menu shortcut is added.
 3. If you ticked VB-Cable, the installer downloads VB-Audio's official pack from vb-audio.com, checks its SHA-256 and publisher, then opens **VB-Audio's own setup**. It asks for administrator rights, and you click **Install Driver** there. Restart Windows afterwards so the virtual microphone appears.
-4. Open **OSP Noise Suppressor** from the Start menu and follow [Using the app](#using-the-app).
+4. Open **Stillvoice** from the Start menu and follow [Using the app](#using-the-app).
 
 If the VB-Cable step fails or you cancel it, the app is still installed, and you can install VB-Cable yourself from [vb-audio.com/Cable](https://vb-audio.com/Cable/). VB-Cable is made by VB-Audio and is not part of this project; see [its licence](https://vb-audio.com/Services/licensing.htm).
 
-To remove the app, use Settings, Apps, Installed apps, **OSP Noise Suppressor**, Uninstall. It deletes the files it installed, the shortcut and its registry entries (and the folder only if nothing else is in it), and leaves VB-Cable alone because other programs may use it. For scripted installs, run `Setup.exe /S` (silent; add `/VBCABLE` to include VB-Cable, though VB-Audio's own window still appears and needs a click) with an optional `/D=C:\some folder` as the last argument.
+To remove the app, use Settings, Apps, Installed apps, **Stillvoice**, Uninstall. It deletes the files it installed, the shortcut and its registry entries (and the folder only if nothing else is in it), and leaves VB-Cable alone because other programs may use it. For scripted installs, run `Setup.exe /S` (silent; add `/VBCABLE` to include VB-Cable, though VB-Audio's own window still appears and needs a click) with an optional `/D=C:\some folder` as the last argument.
 
 ### Option B: portable zip
 
 1. Install [VB-Cable](https://vb-audio.com/Cable/) (unzip, run `VBCABLE_Setup_x64.exe` as administrator, reboot).
-2. Get the latest `OSP-Noise-Suppressor-v*.zip` from the Releases page and unzip it anywhere.
+2. Get the latest `Stillvoice-v*.zip` from the Releases page and unzip it anywhere.
 3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
 4. Run `OSP-Noise-Suppressor.exe` and follow [Using the app](#using-the-app).
 
@@ -129,6 +132,25 @@ Click **Stop** when you are done. Leave the app running while you use the virtua
 | **Close to tray** | The close button hides the window and keeps the app running. Use **Exit** in the tray menu to quit. |
 | **Start with Windows (in tray)** | Launches the app hidden in the tray at sign-in. It does not press Start for you. |
 | **Resources** | Shows CPU %, GPU % and RAM for this app. |
+| **Themes** | Opens the theme editor. See [Themes](#themes). |
+
+## Themes
+
+Press **Themes** in the header to switch between the built-in themes (**Stillvoice** and **Classic**), change any of the colors with the Windows color picker, and save the result under your own name. **Import** and **Export** let you share a theme as a small text file, and **Open folder** shows where they live: `%LOCALAPPDATA%\OSP Noise Suppressor	hemes`. A theme file is just a name and some colors, so you can also write one by hand:
+
+```text
+name=My theme
+bg=#0B1220
+card=#111B2C
+panel=#1A2740
+line=#2A3A56
+text=#E6EDF5
+muted=#8FA3BA
+accent=#4FD1C5
+error=#FF8A80
+```
+
+Keys are not case-sensitive and the `#` is optional. Lines that are wrong or unknown are skipped, and a colour you leave out falls back to the Stillvoice value (`error` is worked out from the background if you leave it out).
 
 ## Tray icon
 
@@ -187,7 +209,7 @@ Things outside the app's control: Windows shows its microphone-in-use indicator,
 To make "no network" a hard guarantee, block the exe in the Windows firewall (run once in an administrator PowerShell, with your own path):
 
 ```powershell
-New-NetFirewallRule -DisplayName "Block OSP Noise Suppressor" -Program "C:\path\to\OSP-Noise-Suppressor.exe" -Direction Outbound -Action Block
+New-NetFirewallRule -DisplayName "Block Stillvoice" -Program "C:\path\to\OSP-Noise-Suppressor.exe" -Direction Outbound -Action Block
 ```
 
 ## Experimental: VST3 plugin
