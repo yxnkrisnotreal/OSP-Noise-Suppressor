@@ -7,11 +7,14 @@
 **Real-time AI noise suppression for your microphone, running on your GPU.**
 Fans, AC hum and mouse or keyboard clicks, gone before they reach Discord, OBS or your call.
 
+[![Release](https://img.shields.io/github/v/release/yxnkrisnotreal/OSP-Noise-Suppressor?color=ED1C24&label=release)](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/yxnkrisnotreal/OSP-Noise-Suppressor/total?color=8D9097)](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases)
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?logo=windows&logoColor=white)
-![DirectML](https://img.shields.io/badge/GPU-DirectML%20%2F%20Windows%20ML-ED1C24)
+![GPU](https://img.shields.io/badge/GPU-NVIDIA%20%C2%B7%20AMD%20%C2%B7%20Intel-76B900)
 ![Model](https://img.shields.io/badge/AI-NSNet2%2048%20kHz-8D9097)
-![License](https://img.shields.io/badge/license-MIT-brightgreen)
-![Build](https://img.shields.io/badge/build-no%20SDK%20needed-blue)
+[![License](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE)
+
+[**Download**](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases/latest) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Build from source](#build-from-source)
 
 <img src="docs/screenshot.png" width="360" alt="Screenshot of the app">
 
@@ -19,25 +22,26 @@ Fans, AC hum and mouse or keyboard clicks, gone before they reach Discord, OBS o
 
 > This app is 100% vibe coded. I made it for personal use and figured I would share the source code for anyone who wants to build upon it.
 
----
+## Contents
 
-## ✨ What it does
+- [What it does](#what-it-does)
+- [Features](#features)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Using the app](#using-the-app)
+- [Tray icon](#tray-icon)
+- [Learn my environment](#learn-my-environment)
+- [FAQ](#faq)
+- [Privacy](#privacy)
+- [Experimental: VST3 plugin](#experimental-vst3-plugin)
+- [Build from source](#build-from-source)
+- [Project layout](#project-layout)
+- [Known limits](#known-limits)
+- [Credits](#credits) · [Licence](#licence)
+
+## What it does
 
 It sits between your microphone and the apps that listen to it. Your voice goes through a small neural network on the graphics card, the background noise is taken out, and the cleaned audio comes out of a virtual microphone that Discord, OBS, Zoom, games and so on can pick like any other mic.
-
-| | |
-|---|---|
-| 🧠 **AI noise removal** | Microsoft's NSNet2 model (48 kHz, full-band voice) runs on the GPU through Windows ML / DirectML. Steady noise like fans and air conditioning is its specialty. |
-| 🖱️ **Mouse-click muting** | A small rule-based gate catches short, sharp clicks and mutes them for about 10 ms before the AI sees the audio. |
-| 🏠 **Learn my environment** | A 13-second setup. It listens to your room being quiet to learn its steady noise (fan, AC, PC hum), and to you typing to tune the keyboard setting. The learned room profile is then subtracted from whatever the AI leaves behind. This tailors the result to one person's room; it does not retrain the neural network. |
-| ⌨️ **Keyboard-click muting** | A more sensitive mode of the same gate for key thuds. It mutes about 30 ms per hit, so it is off by default. |
-| 🎚️ **Noise reduction slider** | Choose how hard it cuts, from 6 dB (gentle) to 60 dB (aggressive). |
-| 🔁 **Bypass switch** | Hear the raw mic instantly to compare. |
-| 🖥️ **CPU fallback** | No suitable GPU? Switch the model to run on the CPU. |
-| 📊 **Resources button** | Shows this app's CPU, GPU and RAM use. |
-| 🌑 **Dark, modern UI** | Plain Windows Forms drawn by hand, no web view and no heavy runtime. |
-
-## 🔌 How it works
 
 ```mermaid
 flowchart LR
@@ -55,62 +59,59 @@ flowchart LR
 
 On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps up easily, and the app sits at roughly 135 to 140 MB of RAM while running (most of that is Windows ML and the model).
 
-## ✅ Requirements
+## Features
+
+| | |
+|---|---|
+| 🧠 **AI noise removal** | Microsoft's NSNet2 model (48 kHz, full-band voice) runs on the GPU through Windows ML / DirectML. Steady noise like fans and air conditioning is its specialty. |
+| 🟢 **Any DirectX 12 GPU** | NVIDIA, AMD and Intel all work through DirectML. Developed and tested on an AMD Radeon RX 9070 XT. |
+| 🖱️ **Click muting** | A small rule-based gate catches short, sharp mouse clicks and mutes them for about 10 ms before the AI sees the audio. A more sensitive keyboard mode handles key thuds. |
+| 🏠 **Learn my environment** | One 90-second session learns your room's steady noise and your keyboard. Every press adds to the saved profile, so you can train it on more distractions over time. |
+| 🎚️ **Noise reduction slider** | Choose how hard it cuts, from 6 dB (gentle) to 60 dB (aggressive). |
+| 🔁 **Bypass switch** | Hear the raw mic instantly to compare. |
+| 🔔 **Tray icon with quick controls** | Start, stop and tweak the main switches without opening the window. Optional close to tray and start with Windows. |
+| 🖥️ **CPU fallback** | No suitable GPU? Switch the model to run on the CPU. |
+| 📊 **Resources button** | Shows this app's CPU, GPU and RAM use. |
+| 🔌 **VST3 plugin (experimental)** | The same suppression as a system-wide effect for Equalizer APO. |
+| 🌑 **Dark, modern UI** | Plain Windows Forms drawn by hand, no web view and no heavy runtime. |
+
+## Requirements
 
 - **Windows 10 (1809 or newer) or Windows 11, 64-bit.** Windows ML is built in, so there is nothing to install for the AI itself.
-- **A DirectX 12 GPU.** Made for AMD Radeon cards, but DirectML works on other vendors too. Windows picks the high-performance GPU.
+- **A DirectX 12 GPU from NVIDIA, AMD or Intel.** DirectML runs on all three. Windows picks the high-performance GPU. It was developed and tested on an AMD card only, so other vendors are untested.
 - **A virtual audio cable.** [VB-Cable](https://vb-audio.com/Cable/) is free and works well. Windows can't create a virtual mic without a signed driver, so this app does not ship one.
-- About 40 MB of disk space and an internet connection for the first build (see below).
+- About 40 MB of disk space and an internet connection for the first install or build.
 
-## 🚀 Quick start
+## Quick start
 
 ### Option A: installer (easiest)
 
-1. Download `OSP-Noise-Suppressor-Setup-v1.6.9.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases) and run it.
+1. Download the latest `OSP-Noise-Suppressor-Setup-*.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases/latest) and run it.
 2. Leave **Also install VB-Cable** ticked (it is shown only if VB-Cable is not already installed) and click **Install**. The app installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\OSP Noise Suppressor`, the two Microsoft models are downloaded and verified, and a Start menu shortcut is added.
 3. If you ticked VB-Cable, the installer downloads VB-Audio's official pack from vb-audio.com, checks its SHA-256 and publisher, then opens **VB-Audio's own setup**. It asks for administrator rights, and you click **Install Driver** there. Restart Windows afterwards so the virtual microphone appears.
-4. Open **OSP Noise Suppressor** from the Start menu and follow "Run it" below.
+4. Open **OSP Noise Suppressor** from the Start menu and follow [Using the app](#using-the-app).
 
 If the VB-Cable step fails or you cancel it, the app is still installed, and you can install VB-Cable yourself from [vb-audio.com/Cable](https://vb-audio.com/Cable/). VB-Cable is made by VB-Audio and is not part of this project; see [its licence](https://vb-audio.com/Services/licensing.htm).
 
-To remove the app, use Settings, Apps, Installed apps, **OSP Noise Suppressor**, Uninstall. It deletes the files it installed, the shortcut and the registry entry (and the folder only if nothing else is in it), and leaves VB-Cable alone because other programs may use it. For scripted installs, run `Setup.exe /S` (silent; add `/VBCABLE` to include VB-Cable, though VB-Audio's own window still appears and needs a click) with an optional `/D=C:\some folder` as the last argument.
+To remove the app, use Settings, Apps, Installed apps, **OSP Noise Suppressor**, Uninstall. It deletes the files it installed, the shortcut and its registry entries (and the folder only if nothing else is in it), and leaves VB-Cable alone because other programs may use it. For scripted installs, run `Setup.exe /S` (silent; add `/VBCABLE` to include VB-Cable, though VB-Audio's own window still appears and needs a click) with an optional `/D=C:\some folder` as the last argument.
 
-### Option A2: portable zip
+### Option B: portable zip
 
-1. Install VB-Cable (step 1 below).
-2. Get `OSP-Noise-Suppressor-v1.6.9.zip` from the Releases page and unzip it anywhere.
+1. Install [VB-Cable](https://vb-audio.com/Cable/) (unzip, run `VBCABLE_Setup_x64.exe` as administrator, reboot).
+2. Get the latest `OSP-Noise-Suppressor-v*.zip` from the Releases page and unzip it anywhere.
 3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
-4. Run `OSP-Noise-Suppressor.exe` and follow "Run it" below.
+4. Run `OSP-Noise-Suppressor.exe` and follow [Using the app](#using-the-app).
 
-The installer and the exe are not code-signed, so Windows SmartScreen may warn you the first time. Click "More info", then "Run anyway", or build it yourself from source (Option B) if you would rather not trust a download.
+The installer and the exe are not code-signed, so Windows SmartScreen may warn you the first time. Click "More info", then "Run anyway", or [build it yourself](#build-from-source) if you would rather not trust a download.
 
-### Option B: build from source
+## Using the app
 
-**1. Install VB-Cable.** Download it from [vb-audio.com/Cable](https://vb-audio.com/Cable/), unzip, run `VBCABLE_Setup_x64.exe` as administrator, and reboot.
+1. **Microphone:** pick your real mic.
+2. **Send cleaned audio to:** pick **CABLE Input**.
+3. Click **Start**.
+4. In Discord, OBS, Zoom and so on, choose **CABLE Output** as your microphone.
 
-**2. Get the code and build it (Option B).** You do not need Visual Studio or the .NET SDK. The build uses the C# compiler that comes with Windows.
-
-```bat
-git clone https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor.git
-cd OSP-Noise-Suppressor
-build.bat
-```
-
-The first run downloads [NAudio](https://github.com/naudio/NAudio) from NuGet and Microsoft's two NSNet2 models from GitHub (about 35 MB), then compiles. The result is `build\app\OSP-Noise-Suppressor.exe`. Keep the other files in that folder next to it. Copy the whole `app` folder if you want to move it.
-
-To build the installer yourself, run `installer\build-installer.bat` afterwards. It produces `build\OSP-Noise-Suppressor-Setup.exe`.
-
-**3. Run it.**
-
-1. Open `build\app\OSP-Noise-Suppressor.exe`.
-2. **Microphone:** pick your real mic.
-3. **Send cleaned audio to:** pick **CABLE Input**.
-4. Click **Start**.
-5. In Discord, OBS, Zoom and so on, choose **CABLE Output** as your microphone.
-
-Click **Stop** when you are done. Leave the window open while you use the virtual mic, because the app is the thing doing the work.
-
-## 🎛️ Controls
+Click **Stop** when you are done. Leave the app running while you use the virtual mic, because the app is the thing doing the work (it can sit in the tray, see below).
 
 | Control | What it does |
 |---|---|
@@ -118,20 +119,64 @@ Click **Stop** when you are done. Leave the window open while you use the virtua
 | **Send cleaned audio to** | The virtual cable input. Other apps read the matching "CABLE Output". |
 | **Noise reduction** | Maximum amount of cut. 30 dB is a good start. For loud fans or AC, try 40 to 60 dB. Lower it if your voice sounds thin or watery. |
 | **Mute mouse clicks** | On by default. Turn it off if your voice sounds chopped, since hard "p", "t" and "k" sounds can look like clicks. |
-| **Mute keyboard clicks** | Off by default. Turn it on while you type. It is more sensitive and mutes longer than the mouse setting, so it can clip your voice if you talk while typing. |
+| **Mute keyboard clicks** | Off until you learn your environment or turn it on. It is more sensitive and mutes longer than the mouse setting, so it can clip your voice. |
 | **Bypass** | Sends the raw mic through, clicks and all, so you can compare. |
 | **Use CPU instead of GPU** | Runs the model on the processor. Only needed if the GPU path fails. Set it before you click Start. |
-| **Learn my environment** | Press **Start** first. Step 1: stay quiet for 5 seconds. Step 2: type and click like you normally do for 8 seconds, without talking. It then turns on **Use my room profile** and, if it heard at least 4 clear key presses, typed while you are not talking, **Mute keyboard clicks**. If step 2 hears too few key presses, only the keyboard setting is left unchanged. |
-| **Use my room profile** | Greyed out until you have learned your environment. Turn it off to hear the difference. The profile lives in memory only, so it is gone when you close the app. |
+| **Use my room profile** | Greyed out until you have learned your environment. Turn it off to hear the difference. |
+| **Learn my environment** | See [Learn my environment](#learn-my-environment). |
+| **Reset profile** | Deletes the saved room and voice profiles so the next Learn starts from nothing. |
+| **Use the system plugin** | Runs the suppression inside Equalizer APO instead of the virtual cable. See [VST3 plugin](#experimental-vst3-plugin). |
+| **Close to tray** | The close button hides the window and keeps the app running. Use **Exit** in the tray menu to quit. |
+| **Start with Windows (in tray)** | Launches the app hidden in the tray at sign-in. It does not press Start for you. |
 | **Resources** | Shows CPU %, GPU % and RAM for this app. |
 
-## 🔒 Privacy
+## Tray icon
+
+While the app is open its icon sits in the notification area near the clock. Left-click or right-click it for a menu: **Open window**, **Start / Stop**, **Mute mouse clicks**, **Mute keyboard clicks**, **Bypass**, **Use my room profile**, noise reduction **More / Less (±5 dB)**, and **Exit**. Double-click the icon to open the window. Windows decides where tray icons sit, so you may need to drag it out of the overflow arrow once.
+
+## Learn my environment
+
+Press **Start** first, then **Learn my environment**.
+
+- **One 90-second step (default).** Stay in your normal position and use the PC as you usually do: let the room be quiet, talk, type and click. It learns the room's steady noise, your voice, and your keyboard together. Type during pauses in your talking, because only key presses with no speech around them count.
+- **Three short steps (switch the 90 s option off).** 5 seconds quiet (room), 6 seconds talking (voice), 8 seconds typing and clicking (keyboard).
+
+The profile is kept on disk and every press adds to it, so you can run Learn again in other situations (a different fan speed, a window open) and it builds on what it already knows. **Reset profile** starts over. It then turns on **Use my room profile** and, if it heard at least 4 clear key presses typed while you were not talking, **Mute keyboard clicks**. With fewer clean presses the keyboard setting is left unchanged.
+
+This tailors the result to one person's room; it does not retrain the neural network.
+
+## FAQ
+
+**Does it work on NVIDIA GPUs?**
+It should. The app asks Windows ML / DirectML for the high-performance GPU, and DirectML runs on any DirectX 12 card from NVIDIA, AMD or Intel. It has only been tested on an AMD Radeon RX 9070 XT, so please open an issue if you hit a problem on other hardware.
+
+**Do I need a virtual cable?**
+Yes, unless you use the Equalizer APO plugin. Windows can't create a virtual microphone without a signed driver, so the app writes to VB-Cable and other apps read from it.
+
+**My voice cuts in and out.**
+Turn off **Mute mouse clicks** and **Mute keyboard clicks**. Hard consonants can look like clicks to the gate. If it still cuts, lower the **Noise reduction** slider.
+
+**It sounds thin or watery.** Lower the **Noise reduction** slider.
+
+**Noise is still audible.** Raise the slider to 50 to 60 dB, then run **Learn my environment**.
+
+**How do I know the GPU is really used?** Click **Resources** while running, or open Task Manager, Performance, GPU.
+
+**I have two GPUs.** Windows picks which GPU DirectML uses. Confirm in Task Manager that it is the one you want.
+
+**Echo or feedback.** The microphone is set to a cable or other virtual device. Pick the real mic.
+
+**Red "No virtual cable found" message.** Install VB-Cable, reboot, restart the app. Click the message to open the download page.
+
+**"Start failed".** Check that the mic and output devices still exist, and that no other app has them open in exclusive mode.
+
+## Privacy
 
 Your audio stays on your PC. Specifically:
 
 - **No network code at run time.** No telemetry, accounts, update checks or cloud processing. With the app running and processing audio, Windows showed zero TCP connections and zero UDP endpoints owned by it.
-- **What "learn my environment" keeps:** a list of about 500 numbers (the room's average noise per frequency) and two keyboard settings, in memory only. No audio is stored, and nothing is written to disk.
-- **Audio is not saved.** It is processed in memory and handed to the virtual cable. Nothing is recorded or logged to disk, and the app writes no settings or registry keys. The only file it can write is `selftest.txt`, and only when you run `--selftest`.
+- **Audio is not saved.** It is processed in memory and handed to the virtual cable. Nothing is recorded or logged.
+- **What the app writes to disk:** in `%LOCALAPPDATA%\OSP Noise Suppressor`, `room.profile` and `voice.profile` (about 500 numbers each: the room's average noise and the shape of your voice per frequency, no audio) and `settings.txt` (the close-to-tray choice). If you tick **Start with Windows**, it adds one `Run` registry entry, and unticking or uninstalling removes it. `selftest.txt` is written next to the exe only when you run `--selftest`.
 - **The only link it can open** is the VB-Cable download page, and only if you click the "No virtual cable found" message.
 - **Internet is used only to get the ingredients, never while the app runs:** `build.bat`, `get-models.bat` and the installer download Microsoft's models (GitHub), once. The installer can also download VB-Audio's VB-Cable pack from vb-audio.com if you tick that box, checking its SHA-256 and publisher first.
 - **Models are checked.** The app and both scripts verify each model file against a pinned SHA-256 and refuse a file that doesn't match. The hashes are those of the files the app was tested with, so they catch swaps and corruption, not a problem at the source itself.
@@ -145,47 +190,59 @@ To make "no network" a hard guarantee, block the exe in the Windows firewall (ru
 New-NetFirewallRule -DisplayName "Block OSP Noise Suppressor" -Program "C:\path\to\OSP-Noise-Suppressor.exe" -Direction Outbound -Action Block
 ```
 
-## 🧪 Self-test
+## Experimental: VST3 plugin
+
+The `plugin\` folder holds the same noise suppression as a **VST3 effect**, so a host that applies VST3 plugins to your microphone system-wide can clean it for every app without a virtual audio driver. It was tried in the VST3 community build of Equalizer APO on one PC and one mic: background noise dropped about 29 dB and speech level stayed about the same. The plugin ran on the GPU there (Equalizer APO runs plugins in its own helper process, not in the Windows audio service).
+
+The app has a switch to turn the plugin on or off (Windows asks for permission each time), shows the plugin's input and output levels, and drives it: Start turns the plugin on, Stop turns it off, and the slider, click switches, room profile and Learn all control the plugin. The installer puts the plugin in the app folder, but you still need Equalizer APO's VST3 build for it to run. See [plugin/README.md](plugin/README.md) for the details and limits.
+
+## Build from source
+
+You do not need Visual Studio or the .NET SDK for the app. The build uses the C# compiler that comes with Windows.
 
 ```bat
-build\app\OSP-Noise-Suppressor.exe --selftest
+git clone https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor.git
+cd OSP-Noise-Suppressor
+build.bat
 ```
 
-Add `cpu` to test the CPU path, or a model file name to test the other model (`--selftest gpu nsnet2-20ms-baseline.onnx`). Runs the whole pipeline on a synthetic signal (speech-like tone plus noise plus a click) with no audio devices, and writes `selftest.txt` next to the exe. On the test machine it reports about 30 dB of noise reduction, the click down by more than 60 dB, the voice unchanged, the model time per frame, and memory use.
+The first run downloads [NAudio](https://github.com/naudio/NAudio) from NuGet and Microsoft's two NSNet2 models from GitHub (about 35 MB), then compiles. The result is `build\app\OSP-Noise-Suppressor.exe`. Keep the other files in that folder next to it. Copy the whole `app` folder if you want to move it.
 
-## 🛠️ Troubleshooting
-
-| Problem | Fix |
+| Want to build | Run |
 |---|---|
-| Red "No virtual cable found" message | Install VB-Cable, reboot, restart the app. Click the message to open the download page. |
-| "Start failed" | Check that the mic and output devices still exist, and that no other app has them open in exclusive mode. |
-| Echo or feedback | The microphone is set to a cable or other virtual device. Pick the real mic. |
-| Voice sounds thin or watery | Lower the Noise reduction slider. |
-| Noise is still audible | Raise the slider to 50 to 60 dB. |
-| Want to know if the GPU is really used | Click **Resources** while running, or open Task Manager, Performance, GPU. |
-| `build.bat` fails while downloading | Check your internet connection, delete the `build` folder and run it again. |
+| The installer | `installer\build-installer.bat` (after `build.bat`), gives `build\OSP-Noise-Suppressor-Setup.exe` |
+| The VST3 plugin | `plugin\build-plugin.bat` (needs Visual Studio 2022 C++ and the Windows SDK, see [plugin/README.md](plugin/README.md)) |
+| The self-test | `build\app\OSP-Noise-Suppressor.exe --selftest` |
 
-## 🧪 Experimental: VST3 plugin
+The self-test runs the whole pipeline on a synthetic signal (speech-like tone plus noise plus a click) with no audio devices, and writes `selftest.txt` next to the exe. Add `cpu` to test the CPU path, or a model file name to test the other model (`--selftest gpu nsnet2-20ms-baseline.onnx`). On the test machine it reports about 30 dB of noise reduction, the click down by more than 60 dB, the voice unchanged, the model time per frame, and memory use.
 
-The `plugin\` folder holds the same noise suppression as a **VST3 effect**, so a host that applies VST3 plugins to your microphone system-wide can clean it for every app without a virtual audio driver. It was tried in the VST3 community build of Equalizer APO on one PC and one mic: background noise dropped about 29 dB and speech level stayed about the same. The plugin ran on the GPU there (Equalizer APO runs plugins in its own helper process, not in the Windows audio service). The app has a switch to turn the plugin on or off (Windows asks for permission each time) shows the plugin's input and output levels, and drives it: Start turns the plugin on, Stop turns it off, and the slider, click switches, room profile and Learn all control the plugin. The installer puts the plugin in the app folder, but you still need Equalizer APO's VST3 build for it to run. See [plugin/README.md](plugin/README.md) for the details and limits.
+## Project layout
 
-## ⚠️ Known limits
+```text
+src/         the app (C#, WinForms): denoiser, click gate, UI
+plugin/      the VST3 plugin (C++) and its host test
+installer/   the single-file installer (C#)
+assets/      logo and icon
+docs/        screenshot
+build.bat    builds the app with the compiler that ships with Windows
+```
 
-- Built and tried by one person on one PC. Other hardware, drivers and microphones are untested.
-- Windows picks which GPU DirectML uses. On a PC with two GPUs, confirm in Task Manager that it is the one you want.
+## Known limits
+
+- Built and tried by one person on one PC (AMD GPU). Other hardware, drivers and microphones are untested.
 - It adds a short delay: about 20 ms from the model, plus the cable's own buffering.
 - The output is mono, and only one input at a time is supported.
-- "Learn my environment" tailors the settings to one room and one keyboard, but it is not neural-network training: the model itself is Microsoft's and is not retrained. The room profile suits steady noise (fans, hum); it does nothing for changing noise like voices or traffic. The click gates are rule-based detectors, not trained models. They were tested on synthetic clicks and thuds, not on a wide range of real keyboards and mice.
+- "Learn my environment" tailors the settings to one room and one keyboard, but it is not neural-network training: the model itself is Microsoft's and is not retrained. The room profile suits steady noise (fans, hum); it does nothing for changing noise like voices or traffic. The click gates are rule-based detectors, not trained models, and were tested on synthetic clicks and thuds, not on a wide range of real keyboards and mice. They can clip hard consonants.
 - The installer and exe are unsigned, so Windows SmartScreen may warn about them.
 
-## 🙏 Credits
+## Credits
 
 - **[NSNet2](https://github.com/microsoft/DNS-Challenge)**, the noise-suppression model, by Microsoft Research. Microsoft's repository licenses its code under MIT and its other content under CC BY 4.0. Because the model files' own terms are not spelled out, they are downloaded from Microsoft at build time or by `get-models.bat` and are not stored or redistributed here.
 - **[NAudio](https://github.com/naudio/NAudio)** by Mark Heath (MIT licence) for audio capture and playback.
 - **[VB-Cable](https://vb-audio.com/Cable/)** by VB-Audio, the virtual cable. Not included, and installed separately under its own terms.
 
-This is an independent project. It is not affiliated with or endorsed by AMD. "AMD" and "Radeon" are trademarks of Advanced Micro Devices, Inc. The logo is original artwork.
+This is an independent project. It is not affiliated with or endorsed by AMD, NVIDIA, Intel or Microsoft. "AMD", "Radeon", "NVIDIA" and "Intel" are trademarks of their owners. The logo is original artwork.
 
-## 📄 Licence
+## Licence
 
 [MIT](LICENSE). Use it, change it, build on it.
