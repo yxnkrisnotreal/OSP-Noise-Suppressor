@@ -138,9 +138,9 @@ static void noiseTest (HMODULE dll, double rate, const char* label)
 
 int main (int argc, char** argv)
 {
-	std::string dllPath = argc > 1 ? argv[1] : "OSP Noise Suppressor.vst3";
+	std::string dllPath = argc > 1 ? argv[1] : "Stillvoice.vst3";
 	g_log = fopen ("host_test.txt", "w");
-	{ char cwd[MAX_PATH]; GetCurrentDirectoryA (MAX_PATH, cwd); SetEnvironmentVariableA ("LOCALAPPDATA", cwd); DeleteFileA ("OSP Noise Suppressor\\room.profile"); }   // the learn step writes room.profile: keep it out of the user's real one
+	{ char cwd[MAX_PATH]; GetCurrentDirectoryA (MAX_PATH, cwd); SetEnvironmentVariableA ("LOCALAPPDATA", cwd); DeleteFileA ("Stillvoice\\room.profile"); }   // the learn step writes room.profile: keep it out of the user's real one
 	HMODULE dll = LoadLibraryA (dllPath.c_str ()); CHECK (dll != nullptr, "load %s", dllPath.c_str ()); if (!dll) return 2;
 	typedef bool (PLUGIN_API * InitDll) (); InitDll init = (InitDll)GetProcAddress (dll, "InitDll"); if (init) init ();
 
@@ -173,7 +173,7 @@ int main (int argc, char** argv)
 		CHECK (b.comp->setState (&ms) == kResultOk, "setState on a new instance (%lld bytes)", (long long)sz);
 		ms.seek (0, IBStream::kIBSeekSet, nullptr); CHECK (b.ctrl->setComponentState (&ms) == kResultOk, "controller reads the same state");
 		// a live (or left-over) app control block overrides these switches by design, so only check them when no such block exists on this machine
-		HANDLE live = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorControl"); if (live) CloseHandle (live);
+		HANDLE live = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\StillvoiceControl"); if (live) CloseHandle (live);
 		CHECK (live || (std::fabs (b.ctrl->getParamNormalized (100) - 1.0) < 1e-6 && b.ctrl->getParamNormalized (102) > 0.5), live ? "restored parameter values (skipped: app control block present)" : "restored parameter values");
 		MemoryStream bad; bad.write ((void*)"xxxx", 4, nullptr); bad.seek (0, IBStream::kIBSeekSet, nullptr); CHECK (b.comp->setState (&bad) == kResultFalse, "rejects a corrupt state");
 		a.destroy (); b.destroy ();
@@ -198,13 +198,13 @@ int main (int argc, char** argv)
 		CHECK (gotRoom, "learn: room profile switched on after the quiet step");
 		CHECK (gotKeys, "learn: keyboard muting switched on after the typing step");
 		{   // the plugin publishes what it learned (bit 1 room, 2 voice, 4 keyboard) for the app
-			HANDLE h = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorLevels"); unsigned res = 0;
+			HANDLE h = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\StillvoiceLevels"); unsigned res = 0;
 			if (h) { const unsigned* v = (const unsigned*)MapViewOfFile (h, FILE_MAP_READ, 0, 0, 20); if (v) { res = v[4]; UnmapViewOfFile (v); } CloseHandle (h); }
 			CHECK ((res & 2) != 0, "learn: voice profile learned (result bits %u)", res);
 		}
 		CHECK (gotLearnOff, "learn: the Learn switch returned to off");
-		{ WIN32_FILE_ATTRIBUTE_DATA fa; CHECK (GetFileAttributesExA ("OSP Noise Suppressor\\room.profile", GetFileExInfoStandard, &fa) && fa.nFileSizeLow == 513 * 4, "learn: room.profile written for the app (513 floats)"); }
-		{ WIN32_FILE_ATTRIBUTE_DATA fa; CHECK (GetFileAttributesExA ("OSP Noise Suppressor\\voice.profile", GetFileExInfoStandard, &fa) && fa.nFileSizeLow == 513 * 4, "learn: voice.profile written for the app (513 floats)"); }
+		{ WIN32_FILE_ATTRIBUTE_DATA fa; CHECK (GetFileAttributesExA ("Stillvoice\\room.profile", GetFileExInfoStandard, &fa) && fa.nFileSizeLow == 513 * 4, "learn: room.profile written for the app (513 floats)"); }
+		{ WIN32_FILE_ATTRIBUTE_DATA fa; CHECK (GetFileAttributesExA ("Stillvoice\\voice.profile", GetFileExInfoStandard, &fa) && fa.nFileSizeLow == 513 * 4, "learn: voice.profile written for the app (513 floats)"); }
 		{   // the learned profile and key tuning must survive a state save/load into a fresh instance
 			MemoryStream ms; p.comp->getState (&ms); int64 sz = 0; ms.seek (0, IBStream::kIBSeekEnd, &sz); ms.seek (0, IBStream::kIBSeekSet, nullptr);
 			CHECK (sz > 513 * 4, "state now carries the room profile (%lld bytes)", (long long)sz);
@@ -214,11 +214,11 @@ int main (int argc, char** argv)
 	}
 
 	{   // the app's "one 90 s step": room, voice and keys learned together while everything happens at once (needs the test's own control block)
-		HANDLE live = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorControl");
+		HANDLE live = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\StillvoiceControl");
 		if (live) { CloseHandle (live); LOG ("skip  one-step learn (an app control block already exists)\n"); }
 		else
 		{
-			HANDLE cm = CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 2084 + 513 * 4, L"Local\\OSPNoiseSuppressorControl");
+			HANDLE cm = CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 2084 + 513 * 4, L"Local\\StillvoiceControl");
 			unsigned* c = (unsigned*)MapViewOfFile (cm, FILE_MAP_WRITE, 0, 0, 2084 + 513 * 4);
 			float* cf = (float*)c; cf[0] = 30.f; c[1] = 1 | 8; cf[2] = 6.f; c[3] = 30; c[6] = 0x4F535031;   // reduce 30 dB, mouse + one-step learning on
 			Plugin p; p.create (dll, 48000); std::mt19937 rng (5); std::uniform_real_distribution<float> u (-0.002f, 0.002f); double lp = 0;
@@ -235,12 +235,12 @@ int main (int argc, char** argv)
 				Changes outc; p.run (&in[pos], &out[pos], 480, pos == 4800 ? &start : nullptr, &outc);
 				for (auto& q : outc.qs) { double v = q.pts.empty () ? -1 : q.pts.back ().second; if (q.id == 103 && v > 0.5) gotRoom = true; if (q.id == 104 && v < 0.5) gotOff = true; }
 			}
-			unsigned res = 0; HANDLE h = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorLevels");
+			unsigned res = 0; HANDLE h = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\StillvoiceLevels");
 			if (h) { const unsigned* v = (const unsigned*)MapViewOfFile (h, FILE_MAP_READ, 0, 0, 20); if (v) { res = v[4]; UnmapViewOfFile (v); } CloseHandle (h); }
 			CHECK (gotRoom && gotOff, "one-step learn: finished and switched room profile on");
 			CHECK (res == 7, "one-step learn: room, voice and keyboard all learned together (result bits %u)", res);
 			{   // speech and key thuds must not leak into the room profile: uniform +-0.002 noise is 0.002^2/3 * 480 per bin (Hann^2 window sum)
-				std::vector<float> rp (513); FILE* f = fopen ("OSP Noise Suppressor\\room.profile", "rb"); size_t got = f ? fread (rp.data (), 4, 513, f) : 0; if (f) fclose (f);
+				std::vector<float> rp (513); FILE* f = fopen ("Stillvoice\\room.profile", "rb"); size_t got = f ? fread (rp.data (), 4, 513, f) : 0; if (f) fclose (f);
 				std::vector<float> mid (rp.begin () + 4, rp.begin () + 400); std::sort (mid.begin (), mid.end ());
 				double ref = 0.002 * 0.002 / 3 * 480, med = got == 513 ? 10 * std::log10 (mid[mid.size () / 2] / ref) : 99, p95 = got == 513 ? 10 * std::log10 (mid[mid.size () * 95 / 100] / ref) : 99;
 				CHECK (std::fabs (med) < 2.0 && p95 < 3.0, "one-step learn: room profile matches the real room level (median %+.1f dB, 95th percentile %+.1f dB)", med, p95);
@@ -262,7 +262,7 @@ int main (int argc, char** argv)
 					Changes outc; q.run (&x[pos], &y[pos], 480, pos == 4800 ? &st : nullptr, &outc);
 					for (auto& e : outc.qs) if (e.id == 102 && !e.pts.empty () && e.pts.back ().second > 0.5) keysOn = true;
 				}
-				unsigned r = 0; HANDLE lv = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorLevels");
+				unsigned r = 0; HANDLE lv = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\StillvoiceLevels");
 				if (lv) { const unsigned* v = (const unsigned*)MapViewOfFile (lv, FILE_MAP_READ, 0, 0, 20); if (v) { r = v[4]; UnmapViewOfFile (v); } CloseHandle (lv); }
 				CHECK (!keysOn && (r & 4) == 0 && (r & 2) != 0, "one-step learn while only talking: voice learned, keyboard gate not learned and left off (result bits %u)", r);
 				if (r & 4) keyState (q, ks, kh);   // it did learn keys from speech: judge the speech below with those (worst) settings

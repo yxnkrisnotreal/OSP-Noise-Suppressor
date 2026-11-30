@@ -1,4 +1,4 @@
-// OSP Noise Suppressor DSP core for the VST3 plugin: a C++ port of the app's Denoiser (NSNet2 48 kHz on the GPU through
+// Stillvoice DSP core for the VST3 plugin: a C++ port of the app's Denoiser (NSNet2 48 kHz on the GPU through
 // Windows ML / DirectML), ClickGate and room profile. Fixed 48 kHz; the plugin resamples around it.
 #pragma once
 #define NOMINMAX

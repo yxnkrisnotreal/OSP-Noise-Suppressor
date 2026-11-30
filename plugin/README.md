@@ -1,6 +1,6 @@
 # Stillvoice as a VST3 plugin (experimental)
 
-> Stillvoice was called OSP Noise Suppressor before. The plugin file and folder names below keep the old name so existing Equalizer APO setups keep working.
+> Stillvoice was called OSP Noise Suppressor before. The plugin file is now `Stillvoice.vst3`; the app replaces an old `OSP Noise Suppressor.vst3` line in the Equalizer APO config when you switch the plugin on.
 
 The same noise suppression as the app (Microsoft's NSNet2 48 kHz model on the GPU through Windows ML, the mouse and keyboard
 click gate, and the room profile), packaged as a **VST3 effect**. The idea: a host that applies VST3 effects to your microphone
@@ -38,20 +38,20 @@ build-plugin.bat
 build-test.bat
 ```
 
-`build-plugin.bat` writes `build\OSP Noise Suppressor.vst3\Contents\x86_64-win\OSP Noise Suppressor.vst3`. No CMake is needed.
+`build-plugin.bat` writes `build\Stillvoice.vst3\Contents\x86_64-win\Stillvoice.vst3`. No CMake is needed.
 
 ## Install (for a host that loads VST3)
 
-1. Copy the whole `OSP Noise Suppressor.vst3` folder from `build\` to `C:\Program Files\Common Files\VST3\` (administrator).
+1. Copy the whole `Stillvoice.vst3` folder from `build\` to `C:\Program Files\Common Files\VST3\` (administrator).
 2. Put `nsnet2-20ms-48k-baseline.onnx` (from Microsoft's DNS-Challenge repository; the plugin checks its SHA-256) **next to
-   the `.vst3` file** or in `%ProgramData%\OSP Noise Suppressor\`. Windows' audio service can read both of those places, but not
+   the `.vst3` file** or in `%ProgramData%\Stillvoice\`. Windows' audio service can read both of those places, but not
    your user folder.
 3. Add the plugin to your microphone in the host. Check the **Status** parameter if the host shows it.
 
 For Equalizer APO (the VST3 community build, <https://sourceforge.net/projects/eqapo64-with-vst3-support/>, which is unsigned): run its Device Selector and tick **only** the microphone you want, then add this line to `C:\Program Files\EqualizerAPO\config\config.txt` (on its own line, with a newline before it):
 
 ```
-VSTPlugin: Library "C:\Program Files\Common Files\VST3\OSP Noise Suppressor.vst3\Contents\x86_64-win\OSP Noise Suppressor.vst3"
+VSTPlugin: Library "C:\Program Files\Common Files\VST3\Stillvoice.vst3\Contents\x86_64-win\Stillvoice.vst3"
 ```
 
 Equalizer APO reloads the config by itself. Remove the line to turn the plugin off.

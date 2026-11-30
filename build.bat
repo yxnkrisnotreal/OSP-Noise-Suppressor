@@ -1,5 +1,5 @@
 @echo off
-rem Builds OSP-Noise-Suppressor.exe with the C# compiler that ships with Windows (no Visual Studio / .NET SDK needed).
+rem Builds Stillvoice.exe with the C# compiler that ships with Windows (no Visual Studio / .NET SDK needed).
 rem First run downloads NAudio (NuGet) and Microsoft's NSNet2 models (GitHub), about 35 MB, into build\app.
 setlocal
 cd /d "%~dp0"
@@ -23,12 +23,12 @@ if not exist build\app\nsnet2-20ms-baseline.onnx curl -fsSL -o build\app\nsnet2-
 call :check build\app\nsnet2-20ms-48k-baseline.onnx E7386855E8CB99B8B502EEDB891A243E8746C019B6D29327633E2344CA520453 || exit /b 1
 call :check build\app\nsnet2-20ms-baseline.onnx 88429B6253600BE840AB816F46F466811D20078142FB12BFF8CAFE2B27BD4CA9 || exit /b 1
 
-"%FW%\csc.exe" /nologo /target:winexe /platform:x64 /out:build\app\OSP-Noise-Suppressor.exe /win32icon:assets\app.ico /win32manifest:src\app.manifest ^
+"%FW%\csc.exe" /nologo /target:winexe /platform:x64 /out:build\app\Stillvoice.exe /win32icon:assets\app.ico /win32manifest:src\app.manifest ^
   /r:build\app\NAudio.Core.dll /r:build\app\NAudio.Wasapi.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll ^
   /r:"%FW%\System.Runtime.dll" /r:"%FW%\netstandard.dll" /r:"%FW%\System.Runtime.InteropServices.WindowsRuntime.dll" /r:"%FW%\System.Runtime.WindowsRuntime.dll" ^
   /r:"%WM%\Windows.AI.winmd" /r:"%WM%\Windows.Foundation.winmd" src\*.cs || exit /b 1
 echo.
-echo Built: %~dp0build\app\OSP-Noise-Suppressor.exe
+echo Built: %~dp0build\app\Stillvoice.exe
 exit /b 0
 
 :check

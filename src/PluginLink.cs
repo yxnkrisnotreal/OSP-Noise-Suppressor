@@ -4,13 +4,13 @@ using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Text;
 
-// Connects the app to the OSP VST3 plugin that runs inside Equalizer APO: switches its config line on/off (needs administrator rights, so the
+// Connects the app to the Stillvoice VST3 plugin that runs inside Equalizer APO: switches its config line on/off (needs administrator rights, so the
 // app starts a copy of itself with "--plugin on|off" through a UAC prompt) and reads the plugin's two level numbers (no audio).
 static class PluginLink
 {
     const string Cfg = @"C:\Program Files\EqualizerAPO\config\config.txt";
-    const string Marker = "OSP Noise Suppressor.vst3";
-    const string Rel = @"OSP Noise Suppressor.vst3\Contents\x86_64-win\OSP Noise Suppressor.vst3";
+    const string Marker = "Stillvoice.vst3", OldMarker = "OSP Noise Suppressor.vst3";   // OldMarker: the plugin file name before the rename
+    const string Rel = @"Stillvoice.vst3\Contents\x86_64-win\Stillvoice.vst3";
 
     // the installer puts the plugin in the app folder (vst3\); a hand-built one may sit in the shared VST3 folder
     static string Plugin
@@ -31,7 +31,7 @@ static class PluginLink
             foreach (string l in File.ReadAllLines(Cfg))
             {
                 string t = l.TrimStart();
-                if (t.StartsWith("VSTPlugin:", StringComparison.OrdinalIgnoreCase) && t.IndexOf(Marker, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (t.StartsWith("VSTPlugin:", StringComparison.OrdinalIgnoreCase) && (t.IndexOf(Marker, StringComparison.OrdinalIgnoreCase) >= 0 || t.IndexOf(OldMarker, StringComparison.OrdinalIgnoreCase) >= 0)) return true;
             }
         }
         catch { }
@@ -46,11 +46,11 @@ static class PluginLink
             var keep = new StringBuilder();
             foreach (string raw in File.ReadAllText(Cfg).Replace("\r\n", "\n").Split('\n'))
             {
-                if (raw.IndexOf(Marker, StringComparison.OrdinalIgnoreCase) >= 0 || raw.Trim() == "# OSP Noise Suppressor" || raw.Trim() == "# OSP test") continue;
+                if (raw.IndexOf(Marker, StringComparison.OrdinalIgnoreCase) >= 0 || raw.IndexOf(OldMarker, StringComparison.OrdinalIgnoreCase) >= 0 || raw.Trim() == "# Stillvoice" || raw.Trim() == "# OSP Noise Suppressor" || raw.Trim() == "# OSP test") continue;
                 keep.Append(raw).Append("\r\n");
             }
             string text = keep.ToString().TrimEnd('\r', '\n') + "\r\n";
-            if (on) text += "# OSP Noise Suppressor\r\nVSTPlugin: Library \"" + Plugin + "\"\r\n";
+            if (on) text += "# Stillvoice\r\nVSTPlugin: Library \"" + Plugin + "\"\r\n";
             // write a temp file and swap it in: Equalizer APO reloads on every change, and a failed write must never leave the config cut short
             string tmp = Cfg + ".osp-tmp";
             try { File.WriteAllText(tmp, text, new UTF8Encoding(false)); File.Replace(tmp, Cfg, null); }
@@ -84,7 +84,7 @@ static class PluginLink
         {
             try
             {
-                if (view == null) { map = MemoryMappedFile.OpenExisting("Local\\OSPNoiseSuppressorLevels", MemoryMappedFileRights.Read); view = map.CreateViewAccessor(0, 20, MemoryMappedFileAccess.Read); }
+                if (view == null) { map = MemoryMappedFile.OpenExisting("Local\\StillvoiceLevels", MemoryMappedFileRights.Read); view = map.CreateViewAccessor(0, 20, MemoryMappedFileAccess.Read); }
                 uint tick = view.ReadUInt32(8);
                 if (unchecked((uint)Environment.TickCount - tick) < 1000) { inPeak = view.ReadSingle(0); outPeak = view.ReadSingle(4); LearnPhase = view.ReadUInt32(12); LearnResult = view.ReadUInt32(16); return true; }
             }
@@ -104,7 +104,7 @@ static class PluginLink
     public static void ControlOpen()
     {
         if (cview != null) return;
-        cmap = MemoryMappedFile.CreateOrOpen("Local\\OSPNoiseSuppressorControl", CtlSize);
+        cmap = MemoryMappedFile.CreateOrOpen("Local\\StillvoiceControl", CtlSize);
         cview = cmap.CreateViewAccessor(0, CtlSize);
         if (cview.ReadUInt32(24) != CtlMagic) cview.Write(24, CtlMagic);
     }

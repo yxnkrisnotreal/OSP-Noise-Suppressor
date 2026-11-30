@@ -20,7 +20,7 @@ Fans, AC hum and mouse or keyboard clicks, gone before they reach Discord, OBS o
 
 </div>
 
-> Stillvoice was previously called OSP Noise Suppressor. Some file and folder names (`OSP-Noise-Suppressor.exe`, `%LOCALAPPDATA%\OSP Noise Suppressor`, the plugin file) keep the old name on purpose, so existing installs, saved profiles and settings carry over.
+> Stillvoice was previously called OSP Noise Suppressor. Upgrading keeps your saved profiles, settings and themes, and the installer replaces the old install and shortcut.
 
 > This app is 100% vibe coded. I made it for personal use and figured I would share the source code for anyone who wants to build upon it.
 
@@ -90,7 +90,7 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 ### Option A: installer (easiest)
 
 1. Download the latest `Stillvoice-Setup-v*.exe` from the [Releases page](https://github.com/yxnkrisnotreal/Stillvoice/releases/latest) and run it.
-2. Leave **Also install VB-Cable** ticked (it is shown only if VB-Cable is not already installed) and click **Install**. The app installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\OSP Noise Suppressor`, the two Microsoft models are downloaded and verified, and a Start menu shortcut is added.
+2. Leave **Also install VB-Cable** ticked (it is shown only if VB-Cable is not already installed) and click **Install**. The app installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\Stillvoice`, the two Microsoft models are downloaded and verified, and a Start menu shortcut is added.
 3. If you ticked VB-Cable, the installer downloads VB-Audio's official pack from vb-audio.com, checks its SHA-256 and publisher, then opens **VB-Audio's own setup**. It asks for administrator rights, and you click **Install Driver** there. Restart Windows afterwards so the virtual microphone appears.
 4. Open **Stillvoice** from the Start menu and follow [Using the app](#using-the-app).
 
@@ -103,7 +103,7 @@ To remove the app, use Settings, Apps, Installed apps, **Stillvoice**, Uninstall
 1. Install [VB-Cable](https://vb-audio.com/Cable/) (unzip, run `VBCABLE_Setup_x64.exe` as administrator, reboot).
 2. Get the latest `Stillvoice-v*.zip` from the Releases page and unzip it anywhere.
 3. Run `get-models.bat` once. It downloads Microsoft's two model files into the same folder.
-4. Run `OSP-Noise-Suppressor.exe` and follow [Using the app](#using-the-app).
+4. Run `Stillvoice.exe` and follow [Using the app](#using-the-app).
 
 The installer and the exe are not code-signed, so Windows SmartScreen may warn you the first time. Click "More info", then "Run anyway", or [build it yourself](#build-from-source) if you would rather not trust a download.
 
@@ -136,7 +136,7 @@ Click **Stop** when you are done. Leave the app running while you use the virtua
 
 ## Themes
 
-Press **Themes** in the header to switch between the built-in themes (**Stillvoice** and **Classic**), change any of the colors with the Windows color picker, and save the result under your own name. **Import** and **Export** let you share a theme as a small text file, and **Open folder** shows where they live: `%LOCALAPPDATA%\OSP Noise Suppressor	hemes`. <p align="center"><img src="docs/themes.png" width="300" alt="The Themes dialog"> &nbsp; <img src="docs/tray.png" width="220" alt="The tray menu"></p>
+Press **Themes** in the header to switch between the built-in themes (**Stillvoice** and **Classic**), change any of the colors with the Windows color picker, and save the result under your own name. **Import** and **Export** let you share a theme as a small text file, and **Open folder** shows where they live: `%LOCALAPPDATA%\Stillvoice\themes`. <p align="center"><img src="docs/themes.png" width="300" alt="The Themes dialog"> &nbsp; <img src="docs/tray.png" width="220" alt="The tray menu"></p>
 
 A theme file is just a name and some colors, so you can also write one by hand:
 
@@ -200,7 +200,7 @@ Your audio stays on your PC. Specifically:
 
 - **No network code at run time.** No telemetry, accounts, update checks or cloud processing. With the app running and processing audio, Windows showed zero TCP connections and zero UDP endpoints owned by it.
 - **Audio is not saved.** It is processed in memory and handed to the virtual cable. Nothing is recorded or logged.
-- **What the app writes to disk:** in `%LOCALAPPDATA%\OSP Noise Suppressor`, `room.profile` and `voice.profile` (about 500 numbers each: the room's average noise and the shape of your voice per frequency, no audio) and `settings.txt` (the close-to-tray choice). If you tick **Start with Windows**, it adds one `Run` registry entry, and unticking or uninstalling removes it. `selftest.txt` is written next to the exe only when you run `--selftest`.
+- **What the app writes to disk:** in `%LOCALAPPDATA%\Stillvoice`, `room.profile` and `voice.profile` (about 500 numbers each: the room's average noise and the shape of your voice per frequency, no audio) and `settings.txt` (the close-to-tray choice). If you tick **Start with Windows**, it adds one `Run` registry entry, and unticking or uninstalling removes it. `selftest.txt` is written next to the exe only when you run `--selftest`.
 - **The only link it can open** is the VB-Cable download page, and only if you click the "No virtual cable found" message.
 - **Internet is used only to get the ingredients, never while the app runs:** `build.bat`, `get-models.bat` and the installer download Microsoft's models (GitHub), once. The installer can also download VB-Audio's VB-Cable pack from vb-audio.com if you tick that box, checking its SHA-256 and publisher first.
 - **Models are checked.** The app and both scripts verify each model file against a pinned SHA-256 and refuse a file that doesn't match. The hashes are those of the files the app was tested with, so they catch swaps and corruption, not a problem at the source itself.
@@ -211,7 +211,7 @@ Things outside the app's control: Windows shows its microphone-in-use indicator,
 To make "no network" a hard guarantee, block the exe in the Windows firewall (run once in an administrator PowerShell, with your own path):
 
 ```powershell
-New-NetFirewallRule -DisplayName "Block Stillvoice" -Program "C:\path\to\OSP-Noise-Suppressor.exe" -Direction Outbound -Action Block
+New-NetFirewallRule -DisplayName "Block Stillvoice" -Program "C:\path\to\Stillvoice.exe" -Direction Outbound -Action Block
 ```
 
 ## Experimental: VST3 plugin
@@ -230,13 +230,13 @@ cd Stillvoice
 build.bat
 ```
 
-The first run downloads [NAudio](https://github.com/naudio/NAudio) from NuGet and Microsoft's two NSNet2 models from GitHub (about 35 MB), then compiles. The result is `build\app\OSP-Noise-Suppressor.exe`. Keep the other files in that folder next to it. Copy the whole `app` folder if you want to move it.
+The first run downloads [NAudio](https://github.com/naudio/NAudio) from NuGet and Microsoft's two NSNet2 models from GitHub (about 35 MB), then compiles. The result is `build\app\Stillvoice.exe`. Keep the other files in that folder next to it. Copy the whole `app` folder if you want to move it.
 
 | Want to build | Run |
 |---|---|
-| The installer | `installer\build-installer.bat` (after `build.bat`), gives `build\OSP-Noise-Suppressor-Setup.exe` |
+| The installer | `installer\build-installer.bat` (after `build.bat`), gives `build\Stillvoice-Setup.exe` |
 | The VST3 plugin | `plugin\build-plugin.bat` (needs Visual Studio 2022 C++ and the Windows SDK, see [plugin/README.md](plugin/README.md)) |
-| The self-test | `build\app\OSP-Noise-Suppressor.exe --selftest` |
+| The self-test | `build\app\Stillvoice.exe --selftest` |
 
 The self-test runs the whole pipeline on a synthetic signal (speech-like tone plus noise plus a click) with no audio devices, and writes `selftest.txt` next to the exe. Add `cpu` to test the CPU path, or a model file name to test the other model (`--selftest gpu nsnet2-20ms-baseline.onnx`). On the test machine it reports about 30 dB of noise reduction, the click down by more than 60 dB, the voice unchanged, the model time per frame, and memory use.
 

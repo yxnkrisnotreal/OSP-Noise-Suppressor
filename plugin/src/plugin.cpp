@@ -1,4 +1,4 @@
-// OSP Noise Suppressor as a VST3 effect: runs the NSNet2 48 kHz model on the GPU (Windows ML) plus click gate and room profile.
+// Stillvoice as a VST3 effect: runs the NSNet2 48 kHz model on the GPU (Windows ML) plus click gate and room profile.
 // Meant to be hosted by something that applies VST3 effects to a microphone system-wide, e.g. a VST3-capable Equalizer APO build.
 #include "core.h"
 #include <sddl.h>
@@ -20,7 +20,7 @@ const FUID ControllerUID (0xC941725D, 0xBBBB4CC2, 0xB3DF91EA, 0xCA212B2E);
 enum : ParamID { kReduction = 100, kMouse, kKeys, kRoom, kLearn, kStatus };   // kStatus is read-only: 0 = no model (audio passes through), 0.5 = CPU, 1 = GPU
 constexpr int32 kStateVersion = 1;
 
-// models live next to the plugin DLL, or in %ProgramData%\OSP Noise Suppressor (readable by Windows' audio service)
+// models live next to the plugin DLL, or in %ProgramData%\Stillvoice (readable by Windows' audio service)
 std::wstring findModel ()
 {
 	const wchar_t* name = L"nsnet2-20ms-48k-baseline.onnx";
@@ -31,12 +31,12 @@ std::wstring findModel ()
 		wchar_t p[MAX_PATH]; DWORD n = GetModuleFileNameW (h, p, MAX_PATH);
 		if (n && n < MAX_PATH) { std::wstring s (p); dirs.push_back (s.substr (0, s.find_last_of (L'\\'))); }
 	}
-	wchar_t pd[MAX_PATH]; if (GetEnvironmentVariableW (L"ProgramData", pd, MAX_PATH)) dirs.push_back (std::wstring (pd) + L"\\OSP Noise Suppressor");
+	wchar_t pd[MAX_PATH]; if (GetEnvironmentVariableW (L"ProgramData", pd, MAX_PATH)) dirs.push_back (std::wstring (pd) + L"\\Stillvoice"); if (GetEnvironmentVariableW (L"ProgramData", pd, MAX_PATH)) dirs.push_back (std::wstring (pd) + L"\\OSP Noise Suppressor");   // folder name before the Stillvoice rename
 	for (auto& d : dirs) { std::wstring f = d + L"\\" + name; if (GetFileAttributesW (f.c_str ()) != INVALID_FILE_ATTRIBUTES) return f; }
 	return L"";
 }
 
-// Level meter for the OSP app: two peak values (before / after denoising) plus a timestamp, in a named shared-memory block. No audio is shared.
+// Level meter for the Stillvoice app: two peak values (before / after denoising) plus a timestamp, in a named shared-memory block. No audio is shared.
 // Same-session read access for everyone; only this process writes. shortcut: several plugin instances share one block (last writer wins), fine for one mic.
 struct SharedLevels { volatile float in, out; volatile DWORD tick; volatile uint32_t learnPhase, learnResult; };   // learnPhase: 0 idle, 1 quiet, 2 voice, 3 keyboard; result bits: 1 room, 2 voice, 4 keyboard
 struct LevelBlock
@@ -46,7 +46,7 @@ struct LevelBlock
 	{
 		SECURITY_ATTRIBUTES sa = { sizeof (sa), nullptr, FALSE };
 		if (!ConvertStringSecurityDescriptorToSecurityDescriptorW (L"D:(A;;GA;;;OW)(A;;GA;;;SY)(A;;GR;;;WD)", SDDL_REVISION_1, &sa.lpSecurityDescriptor, nullptr)) return;
-		map = CreateFileMappingW (INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof (SharedLevels), L"Local\\OSPNoiseSuppressorLevels");
+		map = CreateFileMappingW (INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof (SharedLevels), L"Local\\StillvoiceLevels");
 		LocalFree (sa.lpSecurityDescriptor);
 		if (map) v = (SharedLevels*)MapViewOfFile (map, FILE_MAP_WRITE, 0, 0, sizeof (SharedLevels));
 	}
@@ -54,7 +54,7 @@ struct LevelBlock
 	void put (float in, float out, uint32_t phase, uint32_t result) { if (v) { v->in = in; v->out = out; v->learnPhase = phase; v->learnResult = result; v->tick = GetTickCount (); } }
 };
 
-// Settings from the OSP app (optional): the app creates this block while it runs the plugin, and the plugin follows it: reduction, mouse/keyboard
+// Settings from the Stillvoice app (optional): the app creates this block while it runs the plugin, and the plugin follows it: reduction, mouse/keyboard
 // gate, room profile and "learn" requests, so the app's controls drive the same engine. Layout must match PluginLink.cs. Values are clamped here.
 struct AppControl { volatile float reduceDb; volatile uint32_t flags; volatile float keySens; volatile int32_t keyHold; volatile uint32_t learnSeq, profileSeq, magic; volatile float profile[513]; volatile uint32_t voiceSeq; volatile float voice[513]; };
 constexpr uint32_t kCtlMagic = 0x4F535031;
@@ -190,7 +190,7 @@ private:
 		if (!ctl)
 		{   // look for the app's block once a second; once opened it stays valid even if the app restarts (the app re-uses the same block)
 			DWORD now = GetTickCount (); if (now - ctlTry < 1000) return; ctlTry = now;
-			ctlMap = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\OSPNoiseSuppressorControl"); if (!ctlMap) return;
+			ctlMap = OpenFileMappingW (FILE_MAP_READ, FALSE, L"Local\\StillvoiceControl"); if (!ctlMap) return;
 			ctl = (const AppControl*)MapViewOfFile (ctlMap, FILE_MAP_READ, 0, 0, sizeof (AppControl));
 			if (!ctl) { CloseHandle (ctlMap); ctlMap = nullptr; return; }
 			seenLearn = ctl->learnSeq;   // a learn request from before we looked is not ours to run
@@ -273,12 +273,12 @@ private:
 			phase = 0; send (out, kLearn, 0.0);
 		}
 	}
-	// the app keeps the room profile in %LOCALAPPDATA%\OSP Noise Suppressor\room.profile (513 floats); write the extended one back so the app loads it
+	// the app keeps the room profile in %LOCALAPPDATA%\Stillvoice\room.profile (513 floats); write the extended one back so the app loads it
 	static void saveRoomFile (const std::vector<float>& p) { saveProfileFile (L"room.profile", p); }
 	static void saveProfileFile (const wchar_t* name, const std::vector<float>& p)
 	{
 		wchar_t dir[MAX_PATH]; if (p.size () != osp::Denoiser::Bins || !GetEnvironmentVariableW (L"LOCALAPPDATA", dir, MAX_PATH)) return;
-		std::wstring d = std::wstring (dir) + L"\\OSP Noise Suppressor"; CreateDirectoryW (d.c_str (), nullptr);
+		std::wstring d = std::wstring (dir) + L"\\Stillvoice"; CreateDirectoryW (d.c_str (), nullptr);
 		HANDLE h = CreateFileW ((d + L"\\" + name).c_str (), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (h == INVALID_HANDLE_VALUE) return;
 		DWORD w; WriteFile (h, p.data (), (DWORD)(p.size () * sizeof (float)), &w, nullptr); CloseHandle (h);
 	}
@@ -320,9 +320,9 @@ public:
 	}
 };
 
-BEGIN_FACTORY_DEF ("OSP Noise Suppressor", "https://github.com/yxnkrisnotreal/Stillvoice", "")
-	DEF_CLASS2 (INLINE_UID_FROM_FUID (ProcessorUID), PClassInfo::kManyInstances, kVstAudioEffectClass, "OSP Noise Suppressor", Vst::kDistributable,
+BEGIN_FACTORY_DEF ("Stillvoice", "https://github.com/yxnkrisnotreal/Stillvoice", "")
+	DEF_CLASS2 (INLINE_UID_FROM_FUID (ProcessorUID), PClassInfo::kManyInstances, kVstAudioEffectClass, "Stillvoice", Vst::kDistributable,
 				PlugType::kFxRestoration, "0.1.0", kVstVersionString, OspProcessor::createInstance)
-	DEF_CLASS2 (INLINE_UID_FROM_FUID (ControllerUID), PClassInfo::kManyInstances, kVstComponentControllerClass, "OSP Noise Suppressor Controller", 0, "",
+	DEF_CLASS2 (INLINE_UID_FROM_FUID (ControllerUID), PClassInfo::kManyInstances, kVstComponentControllerClass, "Stillvoice Controller", 0, "",
 				"0.1.0", kVstVersionString, OspController::createInstance)
 END_FACTORY

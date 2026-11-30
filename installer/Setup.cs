@@ -23,17 +23,17 @@ using Microsoft.Win32;
 //        Uninstall.exe /uninstall [/S]        remove the app (VB-Cable is shared with other programs, so it is left alone)
 static class Setup
 {
-    public const string Version = "1.7.0", AppName = "OSP Noise Suppressor", Brand = "Stillvoice", Exe = "OSP-Noise-Suppressor.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\OSPNoiseSuppressor";
+    public const string Version = "1.7.0", AppName = "Stillvoice", Brand = "Stillvoice", OldName = "OSP Noise Suppressor", OldExe = "OSP-Noise-Suppressor.exe", Exe = "Stillvoice.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Stillvoice";
     const string VbUrl = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip", VbSha = "BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90", VbSetup = "VBCABLE_Setup_x64.exe", VbSetupSha = "734C35DFA6D98F48782A451633CEB471166EC70D60482FD89A1123D0EE3C4F41";
     static readonly string[][] Models =
     {   // file, url, pinned SHA-256 (same pins as the app itself)
         new[] { "nsnet2-20ms-48k-baseline.onnx", "https://raw.githubusercontent.com/microsoft/DNS-Challenge/v4dnschallenge_ICASSP2022/NSNet2-baseline/nsnet2-20ms-48k-baseline.onnx", "E7386855E8CB99B8B502EEDB891A243E8746C019B6D29327633E2344CA520453" },
         new[] { "nsnet2-20ms-baseline.onnx", "https://raw.githubusercontent.com/microsoft/DNS-Challenge/icassp2021-final/NSNet2-baseline/nsnet2-20ms-baseline.onnx", "88429B6253600BE840AB816F46F466811D20078142FB12BFF8CAFE2B27BD4CA9" },
     };
-    const string PluginDir = @"vst3\OSP Noise Suppressor.vst3\Contents\x86_64-win", PluginFile = "OSP Noise Suppressor.vst3", EqCfg = @"C:\Program Files\EqualizerAPO\config\config.txt";
+    const string PluginDir = @"vst3\Stillvoice.vst3\Contents\x86_64-win", PluginFile = "Stillvoice.vst3", EqCfg = @"C:\Program Files\EqualizerAPO\config\config.txt";
     public static string PluginNote;
     static readonly string[] Payload = { Exe, "NAudio.Core.dll", "NAudio.Wasapi.dll" };
-    static string OldStartMenuLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); } }   // the shortcut from before the Stillvoice rename
+    static string OldStartMenuLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), OldName + ".lnk"); } }   // the shortcut from before the Stillvoice rename
     static string StartMenuLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Brand + ".lnk"); } }
     public static string VbNote;            // set when the optional VB-Cable step ran (success or why it didn't finish)
     public static bool NeedsRestart;
@@ -96,6 +96,7 @@ static class Setup
         {
             progress("Closing the app if it is running...", 2);
             foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Exe))) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
+            foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(OldExe))) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
             Directory.CreateDirectory(dir);
             progress("Copying files...", 8);
             var asm = Assembly.GetExecutingAssembly();
@@ -109,6 +110,7 @@ static class Setup
                 k.SetValue("InstallLocation", dir); k.SetValue("DisplayIcon", target); k.SetValue("UninstallString", "\"" + un + "\" /uninstall");
                 k.SetValue("URLInfoAbout", "https://github.com/yxnkrisnotreal/Stillvoice"); k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }
+            MigrateOld(dir);
             for (int i = 0; i < Models.Length; i++)
             {
                 string path = Path.Combine(dir, Models[i][0]); int baseP = 15 + i * 30;
@@ -124,7 +126,7 @@ static class Setup
             try
             {   // the VST3 plugin for Equalizer APO sits in the app folder with its own copy of the model; the app's switch turns it on
                 string pdir = Path.Combine(dir, PluginDir); Directory.CreateDirectory(pdir);
-                using (var rs = asm.GetManifestResourceStream("OSP-plugin.vst3"))
+                using (var rs = asm.GetManifestResourceStream("Stillvoice-plugin.vst3"))
                 {
                     if (rs == null) goto noPlugin;   // this installer was built without the plugin
                     using (var fs = File.Create(Path.Combine(pdir, PluginFile))) rs.CopyTo(fs);
@@ -217,7 +219,7 @@ static class Setup
         }
         try { if (File.Exists(StartMenuLink)) File.Delete(StartMenuLink); if (File.Exists(OldStartMenuLink)) File.Delete(OldStartMenuLink); } catch { }
         Registry.CurrentUser.DeleteSubKeyTree(UnKey, false);
-        using (var rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) { if (rk != null) rk.DeleteValue(AppName, false); }   // the app's "Start with Windows" entry
+        using (var rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) { if (rk != null) rk.DeleteValue(AppName, false); rk.DeleteValue(OldName, false); }   // the app's "Start with Windows" entry
         // delete only the files this installer wrote (plus the test log), never the whole folder
         var ours = new List<string>(Payload); foreach (var m in Models) { ours.Add(m[0]); ours.Add(m[0] + ".part"); } ours.Add("selftest.txt");
         foreach (string f in ours) try { File.Delete(Path.Combine(dir, f)); } catch { }
@@ -233,13 +235,34 @@ static class Setup
         return 0;
     }
 
+    // Upgrading from "OSP Noise Suppressor": remove the old install, uninstall entry and startup entry, keep the old plugin folder only while Equalizer APO still points at it.
+    static void MigrateOld(string dir)
+    {
+        try
+        {
+            string old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\" + OldName);
+            Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\OSPNoiseSuppressor", false);
+            using (var rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                if (rk != null && rk.GetValue(OldName) != null) { rk.DeleteValue(OldName, false); rk.SetValue(AppName, "\"" + Path.Combine(dir, Exe) + "\" --tray"); }
+            if (!Directory.Exists(old) || string.Equals(Path.GetFullPath(old).TrimEnd('\\'), Path.GetFullPath(dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
+            if (PluginLineOn())
+            {   // Equalizer APO may still load the old plugin file: leave only that folder, the app's plugin switch re-points the line
+                foreach (string f in Directory.GetFiles(old)) try { File.Delete(f); } catch { }
+                foreach (string d in Directory.GetDirectories(old)) if (!d.EndsWith("vst3", StringComparison.OrdinalIgnoreCase)) try { Directory.Delete(d, true); } catch { }
+                PluginNote = "Equalizer APO still has the old plugin line. Open Stillvoice and switch the system plugin off and on to update it.";
+            }
+            else try { Directory.Delete(old, true); } catch { }
+        }
+        catch { }
+    }
+
     // same test as the app's PluginLink.IsOn
     static bool PluginLineOn()
     {
         try
         {
             if (File.Exists(EqCfg))
-                foreach (string l in File.ReadAllLines(EqCfg)) { string t = l.TrimStart(); if (t.StartsWith("VSTPlugin:", StringComparison.OrdinalIgnoreCase) && t.IndexOf(PluginFile, StringComparison.OrdinalIgnoreCase) >= 0) return true; }
+                foreach (string l in File.ReadAllLines(EqCfg)) { string t = l.TrimStart(); if (t.StartsWith("VSTPlugin:", StringComparison.OrdinalIgnoreCase) && (t.IndexOf(PluginFile, StringComparison.OrdinalIgnoreCase) >= 0 || t.IndexOf("OSP Noise Suppressor.vst3", StringComparison.OrdinalIgnoreCase) >= 0)) return true; }
         }
         catch { }
         return false;
@@ -327,7 +350,7 @@ class SetupForm : Form
         }
         status = Lbl("", Text_, Bg, 24, 280, 432, 34);
         go.Text = "Install"; go.SetBounds(24, 340, 432, 44); go.Font = new Font("Segoe UI Semibold", 11f);
-        go.Click += delegate { if (done) { Process.Start(Path.Combine(dir, "OSP-Noise-Suppressor.exe")); Close(); } else Run(); }; Controls.Add(go);
+        go.Click += delegate { if (done) { Process.Start(Path.Combine(dir, "Stillvoice.exe")); Close(); } else Run(); }; Controls.Add(go);
         AcceptButton = go; Shown += delegate { ActiveControl = null; };   // Enter installs; no focus ring until the keyboard is used
     }
 

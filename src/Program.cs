@@ -13,9 +13,28 @@ static class Program
 {
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool SetDefaultDllDirectories(uint flags);
 
+    static void MoveMissing(string o, string n)
+    {
+        Directory.CreateDirectory(n);
+        foreach (string f in Directory.GetFiles(o)) { string t = Path.Combine(n, Path.GetFileName(f)); if (!File.Exists(t)) try { File.Move(f, t); } catch { } }
+        foreach (string d in Directory.GetDirectories(o)) { MoveMissing(d, Path.Combine(n, Path.GetFileName(d))); try { Directory.Delete(d, false); } catch { } }
+    }
+    static void MigrateOldName()
+    {
+        try
+        {
+            string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), o = Path.Combine(root, "OSP Noise Suppressor");
+            if (Directory.Exists(o)) { MoveMissing(o, Path.Combine(root, "Stillvoice")); try { Directory.Delete(o, false); } catch { } }
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                if (k != null && k.GetValue("OSP Noise Suppressor") != null) { k.DeleteValue("OSP Noise Suppressor", false); k.SetValue("Stillvoice", "\"" + Application.ExecutablePath + "\" --tray"); }   // was "Start with Windows": keep it on, pointing at this exe
+        }
+        catch { }
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
+        MigrateOldName();   // before the rename the app was "OSP Noise Suppressor": carry its saved data and startup entry over
         SetDefaultDllDirectories(0x800 | 0x200);   // native DLLs only from System32 and the app folder, never the current directory or PATH
         string dir = AppDomain.CurrentDomain.BaseDirectory, model = Path.Combine(dir, "nsnet2-20ms-48k-baseline.onnx");
         if (!File.Exists(model)) model = Path.Combine(dir, "nsnet2-20ms-baseline.onnx");   // 16 kHz fallback
@@ -159,7 +178,7 @@ static class Program
 // settings.txt in the data folder: key=value lines (closeToTray=0/1, theme=<theme name>). Lines for other keys are kept as they are.
 static class Settings
 {
-    public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OSP Noise Suppressor"); } }
+    public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Stillvoice"); } }
     static string FilePath { get { return Path.Combine(Dir, "settings.txt"); } }
     static bool Is(string line, string key) { int i = line.IndexOf('='); return i > 0 && line.Substring(0, i).Trim() == key; }
     public static string Get(string key, string def)
@@ -704,7 +723,7 @@ class MainForm : Form
     ClickGate gate; GhostButton btnLearn = new GhostButton();
     Toggle chkPlugin = new Toggle(); Label capOut; bool pluginOn; float plugIn, plugOut; float[] pushedProfile, pushedVoice, voiceSaved; DateTime learnAsked;
     Toggle chkRoom = new Toggle(); float[] roomSaved; GhostButton btnForget = new GhostButton(); Toggle chkFree = new Toggle(); DateTime learnBegan;   // room profile: kept on disk, every Learn adds to it
-    static string RoomFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OSP Noise Suppressor", "room.profile"); } }   // the plugin writes the same file
+    static string RoomFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Stillvoice", "room.profile"); } }   // the plugin writes the same file
     static string VoiceFile { get { return Path.Combine(Path.GetDirectoryName(RoomFile), "voice.profile"); } }
     static float[] LoadRoom() { return LoadProfile(RoomFile, float.MaxValue); }
     static float[] LoadVoice() { return LoadProfile(VoiceFile, 1f); }
@@ -770,7 +789,7 @@ class MainForm : Form
     static readonly Rectangle ChipRect = new Rectangle(684, 24, 96, 28);
 
     bool startHidden, exiting; Toggle chkTray = new Toggle(), chkStartup = new Toggle(); NotifyIcon tray;
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "OSP Noise Suppressor";
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "Stillvoice";
     static bool StartupOn() { try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue(RunName) != null; } catch { return false; } }
     static void SetStartup(bool on)
     {
