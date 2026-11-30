@@ -27,7 +27,7 @@ static class Program
         }
         if (args.Length == 2 && args[0] == "--plugin" && (args[1] == "on" || args[1] == "off")) { Environment.ExitCode = PluginLink.Edit(args[1] == "on"); return; }   // elevated helper copy
         Application.EnableVisualStyles();
-        Application.Run(new MainForm(model));
+        Application.Run(new MainForm(model, args.Length > 0 && args[0] == "--tray"));   // --tray: start hidden in the tray (the "Start with Windows" entry)
     }
 
     // Offline end-to-end check: GPU model + DSP on synthetic "speech + white noise". Writes selftest.txt.
@@ -436,10 +436,50 @@ class MainForm : Form
 
     static readonly Rectangle ChipRect = new Rectangle(372, 20, 92, 26);
 
-    public MainForm(string modelPath)
+    bool startHidden, exiting; Toggle chkTray = new Toggle(), chkStartup = new Toggle(); NotifyIcon tray;
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "OSP Noise Suppressor";
+    static string SettingsFile { get { return Path.Combine(Path.GetDirectoryName(RoomFile), "settings.txt"); } }
+    static bool StartupOn() { try { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue(RunName) != null; } catch { return false; } }
+    static void SetStartup(bool on)
     {
-        this.modelPath = modelPath;
-        Text = "OSP Noise Suppressor"; ClientSize = new Size(480, 720); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
+        try
+        {
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey))
+            { if (on) k.SetValue(RunName, "\"" + Application.ExecutablePath + "\" --tray"); else k.DeleteValue(RunName, false); }
+        }
+        catch { }
+    }
+    static bool LoadCloseToTray() { try { return File.ReadAllText(SettingsFile).Contains("closeToTray=1"); } catch { return false; } }
+    static void SaveCloseToTray(bool on) { try { Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)); File.WriteAllText(SettingsFile, on ? "closeToTray=1\r\n" : "closeToTray=0\r\n"); } catch { } }
+    protected override void SetVisibleCore(bool v)
+    {   // started with --tray: stay hidden until the tray icon asks for the window
+        if (startHidden) { v = false; if (!IsHandleCreated) CreateHandle(); }
+        base.SetVisibleCore(v);
+    }
+
+    void ShowTrayMenu()
+    {   // quick controls: same menu for left and right click
+        var m = new ContextMenuStrip(); bool on = run || pluginOn;
+        m.Items.Add("Open window", null, delegate { ShowFromTray(); });
+        m.Items.Add(on ? "Stop" : "Start", null, delegate { if (btn.Enabled) btn.PerformClick(); });
+        m.Items.Add(new ToolStripSeparator());
+        Action<string, Toggle> add = delegate(string t, Toggle c) { var it = new ToolStripMenuItem(t) { Checked = c.Checked, Enabled = c.Enabled }; it.Click += delegate { c.Checked = !c.Checked; }; m.Items.Add(it); };
+        add("Mute mouse clicks", chkClick); add("Mute keyboard clicks", chkKeys); add("Bypass (hear the raw mic)", chkBypass); add("Use my room profile", chkRoom);
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add("Noise reduction: " + trkDb.Value + " dB").Enabled = false;
+        m.Items.Add("More (+5 dB)", null, delegate { trkDb.Value += 5; });
+        m.Items.Add("Less (-5 dB)", null, delegate { trkDb.Value -= 5; });
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add("Exit", null, delegate { exiting = true; Close(); });
+        m.Closed += delegate { BeginInvoke((Action)delegate { m.Dispose(); }); };
+        tray.ContextMenuStrip = m;
+        typeof(NotifyIcon).GetMethod("ShowContextMenu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(tray, null);   // the supported way to pop it up so it also dismisses on an outside click
+    }
+
+    public MainForm(string modelPath, bool startHidden)
+    {
+        this.modelPath = modelPath; this.startHidden = startHidden;
+        Text = "OSP Noise Suppressor"; ClientSize = new Size(480, 752); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);   // the logo embedded in the exe
         BackColor = Theme.Bg; ForeColor = Theme.Text; Font = new Font("Segoe UI", 9f); DoubleBuffered = true;
         // header: red accent bar (painted), title, Resources button, status chip (painted)
@@ -463,7 +503,7 @@ class MainForm : Form
         Cap(sup, "IN", 16, 94, 34, ContentAlignment.MiddleLeft).Font = Theme.Caps; barIn.SetBounds(56, 99, 376, 8); sup.Controls.Add(barIn);
         Cap(sup, "OUT", 16, 116, 34, ContentAlignment.MiddleLeft).Font = Theme.Caps; barOut.SetBounds(56, 121, 376, 8); sup.Controls.Add(barOut);
 
-        var opt = Section("Options", 442, 204);
+        var opt = Section("Options", 442, 236);
         Style(opt, chkClick, "Mute mouse clicks", 16, 36, 204); chkClick.Checked = true; Style(opt, chkBypass, "Bypass (hear the raw mic)", 228, 36, 204);
         Style(opt, chkCpu, "Use CPU instead of GPU", 16, 68, 204); Style(opt, chkKeys, "Mute keyboard clicks", 228, 68, 204);
         Style(opt, chkRoom, "Use my room profile", 16, 100, 204); chkRoom.Enabled = false; chkRoom.CheckedChanged += delegate { if (den != null) den.UseRoom = chkRoom.Checked; };
@@ -474,7 +514,9 @@ class MainForm : Form
         Style(opt, chkPlugin, PluginLink.Installed ? "Use the system plugin (Equalizer APO)" : "System plugin not installed", 16, 136, 316); chkPlugin.Enabled = PluginLink.Installed;
         chkPlugin.Checked = PluginLink.Installed; chkPlugin.CheckedChanged += delegate { ApplyMode(); };
 
-        btn.Text = "Start"; btn.SetBounds(16, 658, 448, 46); btn.Click += delegate { if (run) Stop(); else if (pluginOn) StopPlugin(); else if (chkPlugin.Checked) StartPlugin(); else Start(); }; Controls.Add(btn);
+        Style(opt, chkTray, "Close to tray", 16, 200, 204); chkTray.Checked = LoadCloseToTray(); chkTray.CheckedChanged += delegate { SaveCloseToTray(chkTray.Checked); };
+        Style(opt, chkStartup, "Start with Windows (in tray)", 228, 200, 204); chkStartup.Checked = StartupOn(); chkStartup.CheckedChanged += delegate { SetStartup(chkStartup.Checked); };
+        btn.Text = "Start"; btn.SetBounds(16, 690, 448, 46); btn.Click += delegate { if (run) Stop(); else if (pluginOn) StopPlugin(); else if (chkPlugin.Checked) StartPlugin(); else Start(); }; Controls.Add(btn);
         FillDevices(); ApplyDb();
         bool cable = false;
         foreach (var o in outs) if (o.FriendlyName.IndexOf("Cable Input", StringComparison.OrdinalIgnoreCase) >= 0 || o.FriendlyName.IndexOf("OSP Noise Suppressor Input", StringComparison.OrdinalIgnoreCase) >= 0) cable = true;
@@ -487,14 +529,17 @@ class MainForm : Form
         if (chkPlugin.Checked && PluginLink.IsOn()) EnterPluginRun();   // the plugin line is already in the config (left on by an earlier run): pick it up, Stop turns it off
         ApplyMode();
         ui.Interval = 80; ui.Tick += delegate { Tick(); }; ui.Start();
-        var tray = new NotifyIcon { Icon = Icon, Text = "OSP Noise Suppressor", Visible = true };   // tray icon while the app is open; click brings the window to the front
-        var menu = new ContextMenuStrip(); menu.Items.Add("Open", null, delegate { ShowFromTray(); }); menu.Items.Add("Exit", null, delegate { Close(); }); tray.ContextMenuStrip = menu;
-        tray.MouseClick += delegate(object s, MouseEventArgs a) { if (a.Button == MouseButtons.Left) ShowFromTray(); };
-        FormClosing += delegate { tray.Visible = false; tray.Dispose(); Stop(); if (pluginOn) StopPlugin(); foreach (var c in gpuCounters.Values) c.Dispose(); gpuCounters.Clear(); };
+        tray = new NotifyIcon { Icon = Icon, Text = "OSP Noise Suppressor", Visible = true };   // tray icon while the app is open
+        tray.MouseUp += delegate(object s, MouseEventArgs a) { if (a.Button == MouseButtons.Left || a.Button == MouseButtons.Right) ShowTrayMenu(); };
+        tray.DoubleClick += delegate { ShowFromTray(); };
+        FormClosing += delegate(object s, FormClosingEventArgs e)
+        {
+            if (chkTray.Checked && !exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }   // close to tray: keep running
+            tray.Visible = false; tray.Dispose(); Stop(); if (pluginOn) StopPlugin(); foreach (var c in gpuCounters.Values) c.Dispose(); gpuCounters.Clear(); };
         Shown += delegate { ActiveControl = null; };   // no focus ring until the keyboard is used
     }
 
-    void ShowFromTray() { if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Show(); Activate(); }
+    void ShowFromTray() { startHidden = false; if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Show(); Activate(); }
 
     protected override void OnHandleCreated(EventArgs e)
     {   // dark title bar (Win 10 20H1+/11); ignored where unsupported
