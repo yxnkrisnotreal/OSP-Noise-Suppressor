@@ -487,9 +487,14 @@ class MainForm : Form
         if (chkPlugin.Checked && PluginLink.IsOn()) EnterPluginRun();   // the plugin line is already in the config (left on by an earlier run): pick it up, Stop turns it off
         ApplyMode();
         ui.Interval = 80; ui.Tick += delegate { Tick(); }; ui.Start();
-        FormClosing += delegate { Stop(); if (pluginOn) StopPlugin(); foreach (var c in gpuCounters.Values) c.Dispose(); gpuCounters.Clear(); };
+        var tray = new NotifyIcon { Icon = Icon, Text = "OSP Noise Suppressor", Visible = true };   // tray icon while the app is open; click brings the window to the front
+        var menu = new ContextMenuStrip(); menu.Items.Add("Open", null, delegate { ShowFromTray(); }); menu.Items.Add("Exit", null, delegate { Close(); }); tray.ContextMenuStrip = menu;
+        tray.MouseClick += delegate(object s, MouseEventArgs a) { if (a.Button == MouseButtons.Left) ShowFromTray(); };
+        FormClosing += delegate { tray.Visible = false; tray.Dispose(); Stop(); if (pluginOn) StopPlugin(); foreach (var c in gpuCounters.Values) c.Dispose(); gpuCounters.Clear(); };
         Shown += delegate { ActiveControl = null; };   // no focus ring until the keyboard is used
     }
+
+    void ShowFromTray() { if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Show(); Activate(); }
 
     protected override void OnHandleCreated(EventArgs e)
     {   // dark title bar (Win 10 20H1+/11); ignored where unsupported
