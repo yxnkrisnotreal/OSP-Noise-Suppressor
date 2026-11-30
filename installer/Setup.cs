@@ -107,7 +107,7 @@ static class Setup
             {
                 k.SetValue("DisplayName", Brand); k.SetValue("DisplayVersion", Version); k.SetValue("Publisher", "yxnkrisnotreal");
                 k.SetValue("InstallLocation", dir); k.SetValue("DisplayIcon", target); k.SetValue("UninstallString", "\"" + un + "\" /uninstall");
-                k.SetValue("URLInfoAbout", "https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor"); k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                k.SetValue("URLInfoAbout", "https://github.com/yxnkrisnotreal/Stillvoice"); k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }
             for (int i = 0; i < Models.Length; i++)
             {

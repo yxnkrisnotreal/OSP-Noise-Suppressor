@@ -7,20 +7,20 @@
 **Real-time AI noise suppression for your microphone, running on your GPU.**
 Fans, AC hum and mouse or keyboard clicks, gone before they reach Discord, OBS or your call.
 
-[![Release](https://img.shields.io/github/v/release/yxnkrisnotreal/OSP-Noise-Suppressor?color=ED1C24&label=release)](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/yxnkrisnotreal/OSP-Noise-Suppressor/total?color=8D9097)](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases)
+[![Release](https://img.shields.io/github/v/release/yxnkrisnotreal/Stillvoice?color=4FD1C5&label=release)](https://github.com/yxnkrisnotreal/Stillvoice/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/yxnkrisnotreal/Stillvoice/total?color=8D9097)](https://github.com/yxnkrisnotreal/Stillvoice/releases)
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?logo=windows&logoColor=white)
 ![GPU](https://img.shields.io/badge/GPU-NVIDIA%20%C2%B7%20AMD%20%C2%B7%20Intel-76B900)
 ![Model](https://img.shields.io/badge/AI-NSNet2%2048%20kHz-8D9097)
 [![License](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE)
 
-[**Download**](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases/latest) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Build from source](#build-from-source)
+[**Download**](https://github.com/yxnkrisnotreal/Stillvoice/releases/latest) · [Quick start](#quick-start) · [Features](#features) · [FAQ](#faq) · [Build from source](#build-from-source)
 
 <img src="docs/screenshot.png" width="640" alt="Screenshot of the app">
 
 </div>
 
-> Stillvoice was previously called OSP Noise Suppressor. The files and folders it uses keep the old name, so your saved profiles and settings carry over.
+> Stillvoice was previously called OSP Noise Suppressor. Some file and folder names (`OSP-Noise-Suppressor.exe`, `%LOCALAPPDATA%\OSP Noise Suppressor`, the plugin file) keep the old name on purpose, so existing installs, saved profiles and settings carry over.
 
 > This app is 100% vibe coded. I made it for personal use and figured I would share the source code for anyone who wants to build upon it.
 
@@ -89,7 +89,7 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 
 ### Option A: installer (easiest)
 
-1. Download the latest `Stillvoice-Setup-v*.exe` from the [Releases page](https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor/releases/latest) and run it.
+1. Download the latest `Stillvoice-Setup-v*.exe` from the [Releases page](https://github.com/yxnkrisnotreal/Stillvoice/releases/latest) and run it.
 2. Leave **Also install VB-Cable** ticked (it is shown only if VB-Cable is not already installed) and click **Install**. The app installs for your user only (no administrator prompt) into `%LOCALAPPDATA%\Programs\OSP Noise Suppressor`, the two Microsoft models are downloaded and verified, and a Start menu shortcut is added.
 3. If you ticked VB-Cable, the installer downloads VB-Audio's official pack from vb-audio.com, checks its SHA-256 and publisher, then opens **VB-Audio's own setup**. It asks for administrator rights, and you click **Install Driver** there. Restart Windows afterwards so the virtual microphone appears.
 4. Open **Stillvoice** from the Start menu and follow [Using the app](#using-the-app).
@@ -136,7 +136,9 @@ Click **Stop** when you are done. Leave the app running while you use the virtua
 
 ## Themes
 
-Press **Themes** in the header to switch between the built-in themes (**Stillvoice** and **Classic**), change any of the colors with the Windows color picker, and save the result under your own name. **Import** and **Export** let you share a theme as a small text file, and **Open folder** shows where they live: `%LOCALAPPDATA%\OSP Noise Suppressor	hemes`. A theme file is just a name and some colors, so you can also write one by hand:
+Press **Themes** in the header to switch between the built-in themes (**Stillvoice** and **Classic**), change any of the colors with the Windows color picker, and save the result under your own name. **Import** and **Export** let you share a theme as a small text file, and **Open folder** shows where they live: `%LOCALAPPDATA%\OSP Noise Suppressor	hemes`. <p align="center"><img src="docs/themes.png" width="300" alt="The Themes dialog"> &nbsp; <img src="docs/tray.png" width="220" alt="The tray menu"></p>
+
+A theme file is just a name and some colors, so you can also write one by hand:
 
 ```text
 name=My theme
@@ -223,8 +225,8 @@ The app has a switch to turn the plugin on or off (Windows asks for permission e
 You do not need Visual Studio or the .NET SDK for the app. The build uses the C# compiler that comes with Windows.
 
 ```bat
-git clone https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor.git
-cd OSP-Noise-Suppressor
+git clone https://github.com/yxnkrisnotreal/Stillvoice.git
+cd Stillvoice
 build.bat
 ```
 

@@ -320,7 +320,7 @@ public:
 	}
 };
 
-BEGIN_FACTORY_DEF ("OSP Noise Suppressor", "https://github.com/yxnkrisnotreal/OSP-Noise-Suppressor", "")
+BEGIN_FACTORY_DEF ("OSP Noise Suppressor", "https://github.com/yxnkrisnotreal/Stillvoice", "")
 	DEF_CLASS2 (INLINE_UID_FROM_FUID (ProcessorUID), PClassInfo::kManyInstances, kVstAudioEffectClass, "OSP Noise Suppressor", Vst::kDistributable,
 				PlugType::kFxRestoration, "0.1.0", kVstVersionString, OspProcessor::createInstance)
 	DEF_CLASS2 (INLINE_UID_FROM_FUID (ControllerUID), PClassInfo::kManyInstances, kVstComponentControllerClass, "OSP Noise Suppressor Controller", 0, "",

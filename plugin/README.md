@@ -1,4 +1,6 @@
-# OSP Noise Suppressor as a VST3 plugin (experimental)
+# Stillvoice as a VST3 plugin (experimental)
+
+> Stillvoice was called OSP Noise Suppressor before. The plugin file and folder names below keep the old name so existing Equalizer APO setups keep working.
 
 The same noise suppression as the app (Microsoft's NSNet2 48 kHz model on the GPU through Windows ML, the mouse and keyboard
 click gate, and the room profile), packaged as a **VST3 effect**. The idea: a host that applies VST3 effects to your microphone
