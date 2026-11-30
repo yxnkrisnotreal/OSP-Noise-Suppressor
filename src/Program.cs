@@ -91,8 +91,11 @@ static class Program
             int la = sr * 2 / 1000; double pkIn = 0, pkOut = 0;
             for (int i = at; i < at + sr / 100; i++) { pkIn = Math.Max(pkIn, Math.Abs(cs[i])); pkOut = Math.Max(pkOut, Math.Abs(co[i + la])); }
             double clickDb = 20 * Math.Log10(pkOut / pkIn), voiceDb = 20 * Math.Log10(rms(co, sr / 2 + la, sr + la) / rms(cs, sr / 2, sr));
-            bool gateOk = clickDb < -20 && voiceDb > -1;
-            File.AppendAllText(log, string.Format("click gate: click {0:F1} dB, voice {1:F1} dB {2}\n", clickDb, voiceDb, gateOk ? "PASS" : "FAIL"));
+            // the same burst while the denoiser hears speech is a plosive, not a click: it must pass
+            var sg = new ClickGate(sr) { Talking = true }; var so = (float[])cs.Clone(); sg.Process(so, so.Length); double pkTalk = 0; for (int i = at; i < at + sr / 100; i++) pkTalk = Math.Max(pkTalk, Math.Abs(so[i + la]));
+            double talkDb = 20 * Math.Log10(pkTalk / pkIn);
+            bool gateOk = clickDb < -20 && voiceDb > -1 && talkDb > -1;
+            File.AppendAllText(log, string.Format("click gate: click {0:F1} dB, voice {1:F1} dB, same burst while talking {2:F1} dB {3}\n", clickDb, voiceDb, talkDb, gateOk ? "PASS" : "FAIL"));
             // learn mode: 8 key thuds of different strength over a quiet floor; learned settings must then catch the quietest one
             var lg = new ClickGate(sr); lg.Learning = true; lg.On = false; var ts = new float[sr * 6]; double lpf = 0; var amps = new double[] { 0.25, 0.08, 0.15, 0.06, 0.2, 0.1, 0.12, 0.07 };
             for (int i = 0; i < ts.Length; i++) ts[i] = (float)((rnd.NextDouble() - 0.5) * 0.004);

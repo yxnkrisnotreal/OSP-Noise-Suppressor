@@ -15,7 +15,7 @@ class ClickGate
     public float KeySens = 6f;                           // keyboard mode trigger ratio (Learn changes it)
     public int KeyHoldMs = 30;                           // keyboard mode mute length (Learn changes it)
     public volatile bool Learning;
-    public bool Talking;                                 // the denoiser hears speech now (set by the host before each block): Learn skips events near it
+    public bool Talking;                                 // the denoiser hears speech now (set by the host before each block): no new mute starts then or 0.3 s after, Learn skips events near it
     readonly int rate;
     readonly float[] delay; int di;
     readonly float af, asl, down, up; readonly int holdLen;
@@ -66,7 +66,7 @@ class ClickGate
             if (Learning) Track(fast / Math.Max(slow, 0.0015f));
             float lim = (Keyboard ? KeySens : Sensitivity) * Math.Max(slow, 0.0015f);
             slow += asl * (Math.Min(d, lim) - slow);     // clipped: a click can't drag the baseline up, yet a steady loud sound still can
-            if (On && fast > lim) hold = Keyboard ? holdKeys : holdLen;
+            if (On && quiet >= rate * 3 / 10 && fast > lim) hold = Keyboard ? holdKeys : holdLen;   // no new mute while you talk or 0.3 s after (same rule as Learn): plosives (p/t/k) cross the ratio and whole syllables got cut
             float target = hold > 0 ? 0f : 1f; if (hold > 0) hold--;
             g += (target - g) * (target < g ? down : up);
             float o = delay[di]; delay[di] = v; di = (di + 1) % delay.Length;

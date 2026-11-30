@@ -23,7 +23,7 @@ namespace osp
 // Fast (0.5 ms) vs slow (150 ms) envelope of the first difference; a 2 ms lookahead lets the mute land before the peak.
 struct ClickGate
 {
-	bool on = true, keyboard = false, learning = false, talking = false;   // talking: the denoiser hears speech now (set before each block), learning skips events near it
+	bool on = true, keyboard = false, learning = false, talking = false;   // talking: the denoiser hears speech now (set before each block): no new mute starts then or 0.3 s after, learning skips events near it
 	float sensitivity = 8.f, keySens = 6.f; int keyHoldMs = 30;
 
 	explicit ClickGate (int rate = 48000) : rate (rate)
@@ -56,7 +56,7 @@ struct ClickGate
 			if (learning) track (fast / std::max (slow, 0.0015f));
 			float lim = (keyboard ? keySens : sensitivity) * std::max (slow, 0.0015f);
 			slow += asl * (std::min (d, lim) - slow);
-			if (on && fast > lim) hold = keyboard ? holdKeys : holdLen;
+			if (on && quiet >= rate * 3 / 10 && fast > lim) hold = keyboard ? holdKeys : holdLen;   // no new mute while you talk or 0.3 s after (same rule as learning): plosives (p/t/k) cross the ratio and whole syllables got cut
 			float target = hold > 0 ? 0.f : 1.f; if (hold > 0) hold--;
 			g += (target - g) * (target < g ? down : up);
 			float o = delay[di]; delay[di] = v; di = (di + 1) % (int)delay.size ();

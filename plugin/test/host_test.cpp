@@ -268,19 +268,19 @@ int main (int argc, char** argv)
 				if (r & 4) keyState (q, ks, kh);   // it did learn keys from speech: judge the speech below with those (worst) settings
 				q.destroy ();
 			}
-			{   // speech only through the plugin with the learned key settings on vs off: no 10 ms block of a word may lose more than 10 dB
+			{   // speech with plosives through the plugin with the click gate (mouse + learned key settings) on vs off: no 10 ms block of a word may lose more than 10 dB
 				std::mt19937 r3 (9); size_t M = 48000 * 20; std::vector<float> x (M), on (M), off (M); for (auto& f : x) f = u (r3);
-				talk (x, 48000, M - 48000, r3, false);
+				talk (x, 48000, M - 48000, r3, true);
 				for (int pass = 0; pass < 2; pass++)
 				{
-					c[1] = pass == 0 ? (1 | 2) : 1; cf[2] = ks; c[3] = (unsigned)kh;   // mouse (+ keyboard on the first pass) with the learned values, as the app sends them
+					c[1] = pass == 0 ? (1 | 2) : 0; cf[2] = ks; c[3] = (unsigned)kh;   // mouse + keyboard with the learned values, as the app sends them, against no gate at all
 					Plugin q; q.create (dll, 48000); std::vector<float>& y = pass == 0 ? on : off;
 					for (size_t pos = 0; pos + 480 <= M; pos += 480) q.run (&x[pos], &y[pos], 480);
 					q.destroy ();
 				}
 				int words = 0, cut = 0;
 				for (size_t pos = 48000; pos + 480 <= M; pos += 480) { double b = rms (off, pos, pos + 480), a = rms (on, pos, pos + 480); if (b > 0.003) { words++; if (a < b * 0.316) cut++; } }
-				CHECK (words > 200 && cut * 50 <= words, "speech-only audio is not muted by the learned key settings (ratio %.1f, mute %d ms: %d of %d speech blocks lose > 10 dB)", ks, kh, cut, words);
+				CHECK (words > 200 && cut * 50 <= words, "speech with plosives is not muted by the click gate (ratio %.1f, mute %d ms: %d of %d speech blocks lose > 10 dB)", ks, kh, cut, words);
 			}
 			UnmapViewOfFile (c); CloseHandle (cm);
 		}
