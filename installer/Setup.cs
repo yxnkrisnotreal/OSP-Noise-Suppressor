@@ -23,7 +23,7 @@ using Microsoft.Win32;
 //        Uninstall.exe /uninstall [/S]        remove the app (VB-Cable is shared with other programs, so it is left alone)
 static class Setup
 {
-    public const string Version = "1.7.0", AppName = "Stillvoice", Brand = "Stillvoice", OldName = "OSP Noise Suppressor", OldExe = "OSP-Noise-Suppressor.exe", Exe = "Stillvoice.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Stillvoice";
+    public const string Version = "1.7.1", AppName = "Stillvoice", Brand = "Stillvoice", OldName = "OSP Noise Suppressor", OldExe = "OSP-Noise-Suppressor.exe", Exe = "Stillvoice.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Stillvoice";
     const string VbUrl = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip", VbSha = "BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90", VbSetup = "VBCABLE_Setup_x64.exe", VbSetupSha = "734C35DFA6D98F48782A451633CEB471166EC70D60482FD89A1123D0EE3C4F41";
     static readonly string[][] Models =
     {   // file, url, pinned SHA-256 (same pins as the app itself)
@@ -94,34 +94,29 @@ static class Setup
     {
         try
         {
-            progress("Closing the app if it is running...", 2);
+            // Keep the running OSP install and all its launch paths intact until the new models are ready.
+            PrepareModels(dir, LegacyDirectory, Models, delegate(int i, string tmp)
+            {
+                int baseP = 4 + i * 30;
+                string message = "Downloading " + Models[i][0] + "...";
+                progress(message, baseP);
+                using (var wc = new WebClient())
+                {
+                    wc.DownloadProgressChanged += delegate(object sender, DownloadProgressChangedEventArgs e)
+                    {
+                        progress(message + " " + e.ProgressPercentage + "%", baseP + e.ProgressPercentage * 28 / 100);
+                    };
+                    wc.DownloadFileTaskAsync(Models[i][1], tmp).Wait();
+                }
+            });
+            progress("Closing the app if it is running...", 65);
             foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Exe))) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
             foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(OldExe))) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
-            Directory.CreateDirectory(dir);
-            progress("Copying files...", 8);
+            progress("Copying files...", 68);
             var asm = Assembly.GetExecutingAssembly();
             foreach (string f in Payload)
                 using (var rs = asm.GetManifestResourceStream(f)) using (var fs = File.Create(Path.Combine(dir, f))) rs.CopyTo(fs);
-            progress("Registering...", 12);
-            string un = Path.Combine(dir, "Uninstall.exe"); File.Copy(Application.ExecutablePath, un, true); string target = Path.Combine(dir, Exe);   // written first, so a failed download still leaves a working uninstall entry
-            using (var k = Registry.CurrentUser.CreateSubKey(UnKey))
-            {
-                k.SetValue("DisplayName", Brand); k.SetValue("DisplayVersion", Version); k.SetValue("Publisher", "yxnkrisnotreal");
-                k.SetValue("InstallLocation", dir); k.SetValue("DisplayIcon", target); k.SetValue("UninstallString", "\"" + un + "\" /uninstall");
-                k.SetValue("URLInfoAbout", "https://github.com/yxnkrisnotreal/Stillvoice"); k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-            }
-            MigrateOld(dir);
-            for (int i = 0; i < Models.Length; i++)
-            {
-                string path = Path.Combine(dir, Models[i][0]); int baseP = 15 + i * 30;
-                if (File.Exists(path) && Sha(path) == Models[i][2]) continue;
-                progress("Downloading " + Models[i][0] + "...", baseP);
-                string tmp = path + ".part";
-                using (var wc = new WebClient()) { wc.DownloadProgressChanged += delegate(object s, DownloadProgressChangedEventArgs e) { progress("Downloading " + Models[i][0] + "... " + e.ProgressPercentage + "%", baseP + e.ProgressPercentage * 28 / 100); }; wc.DownloadFileTaskAsync(Models[i][1], tmp).Wait(); }
-                if (Sha(tmp) != Models[i][2]) { File.Delete(tmp); return "The downloaded model failed its integrity check, so it was discarded. Run the installer again."; }
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(tmp, path);
-            }
+            string target = Path.Combine(dir, Exe);
             progress("Adding the plugin...", 76);
             try
             {   // the VST3 plugin for Equalizer APO sits in the app folder with its own copy of the model; the app's switch turns it on
@@ -136,7 +131,6 @@ static class Setup
             catch (IOException) { PluginNote = "The plugin was in use, so it was not updated: switch it off in the app and run the installer again."; }
             noPlugin:
             progress("Adding shortcut...", 78);
-            try { if (File.Exists(OldStartMenuLink)) File.Delete(OldStartMenuLink); } catch { }
             Type sh = Type.GetTypeFromProgID("WScript.Shell"); object shell = Activator.CreateInstance(sh);
             object lnk = sh.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { StartMenuLink });
             Type lt = lnk.GetType();
@@ -144,6 +138,16 @@ static class Setup
             lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { dir });
             lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { target + ",0" });
             lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
+            progress("Registering...", 79);
+            string un = Path.Combine(dir, "Uninstall.exe"); File.Copy(Application.ExecutablePath, un, true);
+            using (var k = Registry.CurrentUser.CreateSubKey(UnKey))
+            {
+                k.SetValue("DisplayName", Brand); k.SetValue("DisplayVersion", Version); k.SetValue("Publisher", "yxnkrisnotreal");
+                k.SetValue("InstallLocation", dir); k.SetValue("DisplayIcon", target); k.SetValue("UninstallString", "\"" + un + "\" /uninstall");
+                k.SetValue("URLInfoAbout", "https://github.com/yxnkrisnotreal/Stillvoice"); k.SetValue("NoModify", 1, RegistryValueKind.DWord); k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            }
+            MigrateOld(dir);
+            try { if (File.Exists(OldStartMenuLink)) File.Delete(OldStartMenuLink); } catch { }
             // the app is fully installed at this point; the virtual microphone is a bonus, so its problems are a note, not a failure
             if (vb) VbNote = InstallVb(progress);
             progress("Done.", 100); return null;
@@ -235,15 +239,69 @@ static class Setup
         return 0;
     }
 
+    static string LegacyDirectory
+    {
+        get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\" + OldName); }
+    }
+
+    // Keep partial files local to the destination volume and promote only a verified model.
+    static void PrepareModels(string dir, string legacyDir, string[][] models, Action<int, string> download)
+    {
+        Directory.CreateDirectory(dir);
+        for (int i = 0; i < models.Length; i++)
+        {
+            string filename = models[i][0], digest = models[i][2];
+            string path = Path.Combine(dir, filename);
+            if (ModelMatches(path, digest)) continue;
+
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".part";
+            try
+            {
+                if (!TryStageLegacyModel(Path.Combine(legacyDir, filename), tmp, digest))
+                {
+                    // The failed legacy copy may have left partial data. Never pass that to the downloader.
+                    File.Delete(tmp);
+                    download(i, tmp);
+                    if (!ModelMatches(tmp, digest))
+                        throw new InvalidDataException("The downloaded model failed its integrity check, so it was discarded. Run the installer again.");
+                }
+
+                if (File.Exists(path)) File.Replace(tmp, path, null);
+                else File.Move(tmp, path);
+            }
+            finally
+            {
+                try { File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    static bool ModelMatches(string path, string digest)
+    {
+        return File.Exists(path) && string.Equals(Sha(path), digest, StringComparison.OrdinalIgnoreCase);
+    }
+
+    static bool TryStageLegacyModel(string source, string tmp, string digest)
+    {
+        try
+        {
+            if (!File.Exists(source)) return false;
+            File.Copy(source, tmp);
+            return ModelMatches(tmp, digest);
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
     // Upgrading from "OSP Noise Suppressor": remove the old install, uninstall entry and startup entry, keep the old plugin folder only while Equalizer APO still points at it.
     static void MigrateOld(string dir)
     {
         try
         {
-            string old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\" + OldName);
+            string old = LegacyDirectory;
             Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\OSPNoiseSuppressor", false);
             using (var rk = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
-                if (rk != null && rk.GetValue(OldName) != null) { rk.DeleteValue(OldName, false); rk.SetValue(AppName, "\"" + Path.Combine(dir, Exe) + "\" --tray"); }
+                if (rk != null && rk.GetValue(OldName) != null) { rk.SetValue(AppName, "\"" + Path.Combine(dir, Exe) + "\" --tray"); rk.DeleteValue(OldName, false); }
             if (!Directory.Exists(old) || string.Equals(Path.GetFullPath(old).TrimEnd('\\'), Path.GetFullPath(dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
             if (PluginLineOn())
             {   // Equalizer APO may still load the old plugin file: leave only that folder, the app's plugin switch re-points the line
@@ -338,7 +396,7 @@ class SetupForm : Form
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         // header: logo (painted), name, one line about it
         Lbl(Setup.Brand, Text_, Bg, 68, 20, 388, 30).Font = new Font("Segoe UI Semibold", 15f);
-        Lbl("Version 1.7.0. AI noise suppression for your microphone, on your GPU.", Muted, Bg, 68, 52, 388, 20);
+        Lbl("Version 1.7.1. AI noise suppression for your microphone, on your GPU.", Muted, Bg, 68, 52, 388, 20);
         // info card (painted): where it goes and what it downloads
         Lbl("Installs for your user only, to:\n" + dir, Muted, Card, 40, 104, 400, 36);
         Lbl("It downloads Microsoft's two noise-suppression models (about 35 MB) and checks them against known hashes.", Muted, Card, 40, 146, 400, 34);
