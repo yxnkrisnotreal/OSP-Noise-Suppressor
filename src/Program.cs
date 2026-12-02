@@ -45,7 +45,8 @@ static class Program
             Environment.ExitCode = SelfTest(model, !(args.Length > 1 && args[1] == "cpu")); return;
         }
         if (args.Length > 0 && args[0] == "--themetest") { Environment.ExitCode = Theme.SelfCheck() ? 0 : 1; return; }
-        if (args.Length == 2 && args[0] == "--plugin" && (args[1] == "on" || args[1] == "off")) { Environment.ExitCode = PluginLink.Edit(args[1] == "on"); return; }   // elevated helper copy
+        if (args.Length > 0 && args[0] == "--updatetest") { string f = Updater.SelfCheck(); File.WriteAllText(Path.Combine(dir, "updatetest.txt"), f == null ? "OK" : "FAIL " + f); Environment.ExitCode = f == null ? 0 : 1; return; }
+        if (args.Length == 2 && args[0] == "--plugin" &&(args[1] == "on" || args[1] == "off")) { Environment.ExitCode = PluginLink.Edit(args[1] == "on"); return; }   // elevated helper copy
         Application.EnableVisualStyles();
         Application.Run(new MainForm(model, args.Length > 0 && args[0] == "--tray"));   // --tray: start hidden in the tray (the "Start with Windows" entry)
     }
@@ -878,7 +879,9 @@ class MainForm : Form
         Style(opt, chkTray, "Close to tray", 382); chkTray.Checked = LoadCloseToTray(); chkTray.CheckedChanged += delegate { SaveCloseToTray(chkTray.Checked); };
         Style(opt, chkStartup, "Start with Windows (in tray)", 412); chkStartup.Checked = StartupOn(); chkStartup.CheckedChanged += delegate { SetStartup(chkStartup.Checked); };
 
-        lblStatus.SetBounds(18, 538, 762, 18); lblStatus.ForeColor = Theme.Muted; lblStatus.BackColor = Theme.Bg; lblStatus.UseMnemonic = false; Controls.Add(lblStatus);
+        lblStatus.SetBounds(18, 538, 610, 18); lblStatus.ForeColor = Theme.Muted; lblStatus.BackColor = Theme.Bg; lblStatus.UseMnemonic = false; Controls.Add(lblStatus);
+        btnUpd.Text = "Check for updates"; btnUpd.SetBounds(640, 533, 140, 28); btnUpd.Click += delegate { if (upd != null && upd.Newer) InstallUpdate(); else CheckUpdate(true); }; Controls.Add(btnUpd);
+        Updater.Cleanup();
         FillDevices(); ApplyDb();
         bool cable = false;
         foreach (var o in outs) if (o.FriendlyName.IndexOf("Cable Input", StringComparison.OrdinalIgnoreCase) >= 0 || o.FriendlyName.IndexOf("OSP Noise Suppressor Input", StringComparison.OrdinalIgnoreCase) >= 0) cable = true;
@@ -901,12 +904,59 @@ class MainForm : Form
         Shown += delegate { ActiveControl = null; };   // no focus ring until the keyboard is used
     }
 
+    // ---- updates: see Updater.cs. The startup check is silent unless a newer release exists; installing always asks first.
+    GhostButton btnUpd = new GhostButton(); UpdateInfo upd; bool updBusy, updAsked;
+    void UI(Action a) { try { BeginInvoke(a); } catch (InvalidOperationException) { } }   // the window may be closing
+    void Say(string t, Color c) { lblStatus.ForeColor = c; lblStatus.Text = t; holdStatusUntil = DateTime.UtcNow.AddSeconds(10); }
+
+    void CheckUpdate(bool manual)
+    {
+        if (updBusy) return; updBusy = true; btnUpd.Enabled = false;
+        if (manual) Say("Checking for updates...", Theme.Muted);
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            var u = Updater.Check(Updater.Http, Updater.Current);
+            UI(delegate
+            {
+                updBusy = false; btnUpd.Enabled = true; upd = u;
+                if (u.Newer) { btnUpd.Text = "Update to " + u.Tag; btnUpd.On = true; Say("Stillvoice " + u.Tag + " is available. Click Update to install it.", Theme.Text); }
+                else if (u.Error != null) { if (manual) Say(u.Error, Theme.Error); }
+                else if (manual) Say("You have the latest version (" + Updater.Current + ").", Theme.Text);
+            });
+        });
+    }
+
+    void InstallUpdate()
+    {
+        if (updBusy || MessageBox.Show(this, "Install Stillvoice " + upd.Tag + " now? The app closes and opens again when it is done.", "Update", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        updBusy = true; btnUpd.Enabled = false; var u = upd; Say("Downloading " + u.Tag + "...", Theme.Muted);
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            string path, err = Updater.Download(u, delegate(string url, string p)
+            {
+                int last = -1;
+                Updater.Fetch(url, p, delegate(int pct) { if (pct != last) { last = pct; UI(delegate { Say("Downloading " + u.Tag + "... " + pct + "%", Theme.Muted); }); } });
+            }, Updater.UpdateDir, out path);
+            if (err == null)
+            {
+                try
+                {
+                    UI(delegate { Say("Installing " + u.Tag + "...", Theme.Muted); });
+                    using (var pr = Updater.Launch(path)) { pr.WaitForExit(); err = pr.ExitCode == 0 ? "Updated. If this window is still the old version, close and reopen the app." : "The installer stopped (code " + pr.ExitCode + "). Nothing was changed."; }   // on success the installer has closed this app already
+                }
+                catch (Exception e) { err = "Could not start the installer: " + e.Message; }
+            }
+            UI(delegate { updBusy = false; btnUpd.Enabled = true; Say(err, err.StartsWith("Updated") ? Theme.Text : Theme.Error); });
+        });
+    }
+
     void ShowFromTray() { startHidden = false; if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Show(); Activate(); }
 
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         Theme.Chrome(this);
+        if (!updAsked) { updAsked = true; if (Settings.Get("checkUpdates", "1") != "0") CheckUpdate(false); }   // also runs when started hidden in the tray
     }
 
     protected override void OnPaint(PaintEventArgs e)

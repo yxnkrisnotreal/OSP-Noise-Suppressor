@@ -24,7 +24,7 @@ call :check build\app\nsnet2-20ms-48k-baseline.onnx E7386855E8CB99B8B502EEDB891A
 call :check build\app\nsnet2-20ms-baseline.onnx 88429B6253600BE840AB816F46F466811D20078142FB12BFF8CAFE2B27BD4CA9 || exit /b 1
 
 "%FW%\csc.exe" /nologo /target:winexe /platform:x64 /out:build\app\Stillvoice.exe /win32icon:assets\app.ico /win32manifest:src\app.manifest ^
-  /r:build\app\NAudio.Core.dll /r:build\app\NAudio.Wasapi.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll ^
+  /r:build\app\NAudio.Core.dll /r:build\app\NAudio.Wasapi.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll ^
   /r:"%FW%\System.Runtime.dll" /r:"%FW%\netstandard.dll" /r:"%FW%\System.Runtime.InteropServices.WindowsRuntime.dll" /r:"%FW%\System.Runtime.WindowsRuntime.dll" ^
   /r:"%WM%\Windows.AI.winmd" /r:"%WM%\Windows.Foundation.winmd" src\*.cs || exit /b 1
 echo.

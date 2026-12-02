@@ -18,12 +18,12 @@ using Microsoft.Win32;
 // verifies Microsoft's NSNet2 models, adds a Start Menu shortcut and an "Apps & features" uninstall entry.
 // Optionally (checkbox, off in silent mode unless /VBCABLE) it also fetches VB-Audio's official VB-Cable pack from vb-audio.com,
 // checks its SHA-256 and publisher, and opens VB-Audio's own setup (which asks for administrator rights itself).
-// Usage: Setup.exe [/S] [/VBCABLE] [/D=dir]   install (/S = silent, /D = install folder, must be last)
+// Usage: Setup.exe [/S] [/RUN] [/VBCABLE] [/D=dir]   install (/S = silent, /RUN = start the app afterwards, /D = install folder, must be last)
 //        Setup.exe /VBCHECK                   test only: download + verify + unpack the VB-Cable pack, write vbcheck.txt, install nothing
 //        Uninstall.exe /uninstall [/S]        remove the app (VB-Cable is shared with other programs, so it is left alone)
 static class Setup
 {
-    public const string Version = "1.7.1", AppName = "Stillvoice", Brand = "Stillvoice", OldName = "OSP Noise Suppressor", OldExe = "OSP-Noise-Suppressor.exe", Exe = "Stillvoice.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Stillvoice";
+    public const string Version = "1.8.0", AppName = "Stillvoice", Brand = "Stillvoice", OldName = "OSP Noise Suppressor", OldExe = "OSP-Noise-Suppressor.exe", Exe = "Stillvoice.exe", UnKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Stillvoice";
     const string VbUrl = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip", VbSha = "BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90", VbSetup = "VBCABLE_Setup_x64.exe", VbSetupSha = "734C35DFA6D98F48782A451633CEB471166EC70D60482FD89A1123D0EE3C4F41";
     static readonly string[][] Models =
     {   // file, url, pinned SHA-256 (same pins as the app itself)
@@ -60,7 +60,7 @@ static class Setup
     [STAThread]
     static int Main(string[] args)
     {
-        bool silent = false, uninstall = false, vb = false, vbCheck = false; string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\" + AppName);
+        bool silent = false, uninstall = false, vb = false, vbCheck = false, run = false; string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\" + AppName);
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i];
@@ -68,6 +68,7 @@ static class Setup
             else if (a.Equals("/uninstall", StringComparison.OrdinalIgnoreCase)) uninstall = true;
             else if (a.Equals("/VBCABLE", StringComparison.OrdinalIgnoreCase)) vb = true;
             else if (a.Equals("/VBCHECK", StringComparison.OrdinalIgnoreCase)) vbCheck = true;
+            else if (a.Equals("/RUN", StringComparison.OrdinalIgnoreCase)) run = true;   // used by the in-app updater: start the app when done
             else if (a.StartsWith("/D=", StringComparison.OrdinalIgnoreCase))   // like NSIS: /D= takes the rest of the line, so folders with spaces work unquoted
             {
                 dir = string.Join(" ", args, i, args.Length - i).Substring(3).Trim('"'); break;
@@ -83,7 +84,7 @@ static class Setup
             if (root != null) try { Directory.Delete(root, true); } catch { }
             return err == null ? 0 : 1;
         }
-        if (silent) { string err = Install(dir, vb, delegate(string s, int p) { }); if (err != null) { Console.Error.WriteLine(err); return 1; } return 0; }
+        if (silent) { string err = Install(dir, vb, delegate(string s, int p) { }); if (err != null) { Console.Error.WriteLine(err); return 1; } if (run) try { Process.Start(Path.Combine(dir, Exe)); } catch { } return 0; }
         Application.EnableVisualStyles();
         Application.Run(new SetupForm(dir));
         return 0;
@@ -396,7 +397,7 @@ class SetupForm : Form
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         // header: logo (painted), name, one line about it
         Lbl(Setup.Brand, Text_, Bg, 68, 20, 388, 30).Font = new Font("Segoe UI Semibold", 15f);
-        Lbl("Version 1.7.1. AI noise suppression for your microphone, on your GPU.", Muted, Bg, 68, 52, 388, 20);
+        Lbl("Version 1.8.0. AI noise suppression for your microphone, on your GPU.", Muted, Bg, 68, 52, 388, 20);
         // info card (painted): where it goes and what it downloads
         Lbl("Installs for your user only, to:\n" + dir, Muted, Card, 40, 104, 400, 36);
         Lbl("It downloads Microsoft's two noise-suppression models (about 35 MB) and checks them against known hashes.", Muted, Card, 40, 146, 400, 34);

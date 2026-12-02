@@ -32,6 +32,7 @@ Fans, AC hum and mouse or keyboard clicks, gone before they reach Discord, OBS o
 - [Quick start](#quick-start)
 - [Using the app](#using-the-app)
 - [Tray icon](#tray-icon)
+- [Updates](#updates)
 - [Learn my environment](#learn-my-environment)
 - [FAQ](#faq)
 - [Privacy](#privacy)
@@ -66,12 +67,13 @@ On the test machine the model takes about 2 ms per 10.7 ms of audio, so it keeps
 | | |
 |---|---|
 | 🧠 **AI noise removal** | Microsoft's NSNet2 model (48 kHz, full-band voice) runs on the GPU through Windows ML / DirectML. Steady noise like fans and air conditioning is its specialty. |
-| 🟢 **Any DirectX 12 GPU** | NVIDIA, AMD and Intel all work through DirectML. Developed and tested on an AMD Radeon RX 9070 XT. |
+| 🟢 **Any DirectX 12 GPU** | NVIDIA, AMD and Intel all work through DirectML. Developed and tested on an AMD Radeon card. |
 | 🖱️ **Click muting** | A small rule-based gate catches short, sharp mouse clicks and mutes them for about 10 ms before the AI sees the audio. A more sensitive keyboard mode handles key thuds. |
 | 🏠 **Learn my environment** | One 90-second session learns your room's steady noise and your keyboard. Every press adds to the saved profile, so you can train it on more distractions over time. |
 | 🎚️ **Noise reduction slider** | Choose how hard it cuts, from 6 dB (gentle) to 60 dB (aggressive). |
 | 🔁 **Bypass switch** | Hear the raw mic instantly to compare. |
 | 🔔 **Tray icon with quick controls** | Start, stop and tweak the main switches without opening the window. Optional close to tray and start with Windows. |
+| ⬆️ **In-app updates** | Checks GitHub Releases and installs a newer version for you, after you click Update. Checksum verified, no account or token. |
 | 🖥️ **CPU fallback** | No suitable GPU? Switch the model to run on the CPU. |
 | 📊 **Resources button** | Shows this app's CPU, GPU and RAM use. |
 | 🔌 **VST3 plugin (experimental)** | The same suppression as a system-wide effect for Equalizer APO. |
@@ -158,6 +160,16 @@ Keys are not case-sensitive and the `#` is optional. Lines that are wrong or unk
 
 While the app is open its icon sits in the notification area near the clock. Left-click or right-click it for a menu: **Open window**, **Start / Stop**, **Mute mouse clicks**, **Mute keyboard clicks**, **Bypass**, **Use my room profile**, noise reduction **More / Less (±5 dB)**, and **Exit**. Double-click the icon to open the window. Windows decides where tray icons sit, so you may need to drag it out of the overflow arrow once.
 
+## Updates
+
+On start the app asks GitHub once whether a newer release exists (one anonymous request, GitHub sees your IP address and the app version, as with any web request, and nothing else is sent). If there is one, the button at the bottom right changes to **Update to vX.Y.Z**. Click it, confirm, and the app downloads that release's installer, checks its SHA-256 against the checksum GitHub lists for it, installs it quietly, and opens again. **Check for updates** does the same check on demand and says if you are already current, offline, or rate limited.
+
+- Only `Stillvoice-Setup-vX.Y.Z.exe` from this repository's own release downloads is accepted. A file that does not match its checksum is deleted, not run.
+- The checksum comes from GitHub itself, so it catches corruption and a swapped file, not a compromised repository. The installer is not code-signed.
+- To turn the start-up check off, add the line `checkUpdates=0` to `settings.txt` in `%LOCALAPPDATA%\Stillvoice`. The button still works when you click it.
+- The first version with this feature must be installed by hand once. After that, updates install themselves.
+- Updates always install to the default folder (`%LOCALAPPDATA%\Programs\Stillvoice`). If you run the portable zip or installed to a custom folder, clicking Update installs a second copy there and leaves yours at the old version: update those by downloading the new release instead.
+
 ## Learn my environment
 
 Press **Start** first, then **Learn my environment**.
@@ -172,7 +184,7 @@ This tailors the result to one person's room; it does not retrain the neural net
 ## FAQ
 
 **Does it work on NVIDIA GPUs?**
-It should. The app asks Windows ML / DirectML for the high-performance GPU, and DirectML runs on any DirectX 12 card from NVIDIA, AMD or Intel. It has only been tested on an AMD Radeon RX 9070 XT, so please open an issue if you hit a problem on other hardware.
+It should. The app asks Windows ML / DirectML for the high-performance GPU, and DirectML runs on any DirectX 12 card from NVIDIA, AMD or Intel. It has only been tested on an AMD Radeon card, so please open an issue if you hit a problem on other hardware.
 
 **Do I need a virtual cable?**
 Yes, unless you use the Equalizer APO plugin. Windows can't create a virtual microphone without a signed driver, so the app writes to VB-Cable and other apps read from it.
@@ -198,11 +210,11 @@ Turn off **Mute mouse clicks** and **Mute keyboard clicks**. Hard consonants can
 
 Your audio stays on your PC. Specifically:
 
-- **No network code at run time.** No telemetry, accounts, update checks or cloud processing. With the app running and processing audio, Windows showed zero TCP connections and zero UDP endpoints owned by it.
+- **Audio never touches the network.** No telemetry, accounts or cloud processing. The only run-time request is the update check described in [Updates](#updates): one anonymous GET to `api.github.com` when the app starts (switch off with `checkUpdates=0`) or when you click **Check for updates**. Before update checks were added, Windows showed zero TCP connections and zero UDP endpoints owned by the app while it processed audio.
 - **Audio is not saved.** It is processed in memory and handed to the virtual cable. Nothing is recorded or logged.
-- **What the app writes to disk:** in `%LOCALAPPDATA%\Stillvoice`, `room.profile` and `voice.profile` (about 500 numbers each: the room's average noise and the shape of your voice per frequency, no audio) and `settings.txt` (the close-to-tray choice). If you tick **Start with Windows**, it adds one `Run` registry entry, and unticking or uninstalling removes it. `selftest.txt` is written next to the exe only when you run `--selftest`.
-- **The only link it can open** is the VB-Cable download page, and only if you click the "No virtual cable found" message.
-- **Internet is used only to get the ingredients, never while the app runs:** `build.bat`, `get-models.bat` and the installer download Microsoft's models (GitHub), once. The installer can also download VB-Audio's VB-Cable pack from vb-audio.com if you tick that box, checking its SHA-256 and publisher first.
+- **What the app writes to disk:** in `%LOCALAPPDATA%\Stillvoice`, `room.profile` and `voice.profile` (about 500 numbers each: the room's average noise and the shape of your voice per frequency, no audio) and `settings.txt` (the close-to-tray, theme and update-check choices). If you tick **Start with Windows**, it adds one `Run` registry entry, and unticking or uninstalling removes it. `selftest.txt` is written next to the exe only when you run `--selftest`.
+- **The only link it can open** is the VB-Cable download page, and only if you click the "No virtual cable found" message. Updates are fetched by the app itself, only after you click Update.
+- **Internet is otherwise used only to get the ingredients:** `build.bat`, `get-models.bat` and the installer download Microsoft's models (GitHub), once. The installer can also download VB-Audio's VB-Cable pack from vb-audio.com if you tick that box, checking its SHA-256 and publisher first.
 - **Models are checked.** The app and both scripts verify each model file against a pinned SHA-256 and refuse a file that doesn't match. The hashes are those of the files the app was tested with, so they catch swaps and corruption, not a problem at the source itself.
 - **Native DLLs load only from System32 and the app folder**, so a stray DLL in your current folder or `PATH` can't be picked up.
 
@@ -236,6 +248,7 @@ The first run downloads [NAudio](https://github.com/naudio/NAudio) from NuGet an
 |---|---|
 | The installer | `installer\build-installer.bat` (after `build.bat`), gives `build\Stillvoice-Setup.exe` |
 | The VST3 plugin | `plugin\build-plugin.bat` (needs Visual Studio 2022 C++ and the Windows SDK, see [plugin/README.md](plugin/README.md)) |
+| The tests | `tests\run-tests.bat` builds, then runs the update-logic checks (mocked GitHub replies), the theme-parser check and a version-sync check |
 | The self-test | `build\app\Stillvoice.exe --selftest` |
 
 The self-test runs the whole pipeline on a synthetic signal (speech-like tone plus noise plus a click) with no audio devices, and writes `selftest.txt` next to the exe. Add `cpu` to test the CPU path, or a model file name to test the other model (`--selftest gpu nsnet2-20ms-baseline.onnx`). On the test machine it reports about 30 dB of noise reduction, the click down by more than 60 dB, the voice unchanged, the model time per frame, and memory use.
@@ -243,7 +256,8 @@ The self-test runs the whole pipeline on a synthetic signal (speech-like tone pl
 ## Project layout
 
 ```text
-src/         the app (C#, WinForms): denoiser, click gate, UI
+src/         the app (C#, WinForms): denoiser, click gate, UI, updater
+tests/       run-tests.bat
 plugin/      the VST3 plugin (C++) and its host test
 installer/   the single-file installer (C#)
 assets/      logo and icon
