@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.png" width="120" alt="Stillvoice logo">
+<img src="assets/banner.gif" alt="Stillvoice: real-time AI noise suppression for your microphone. A noisy wave settles into a still line at the Stillvoice logo.">
 
 # Stillvoice
 
@@ -33,6 +33,7 @@ Fans, AC hum and mouse or keyboard clicks, gone before they reach Discord, OBS o
 - [Using the app](#using-the-app)
 - [Tray icon](#tray-icon)
 - [Updates](#updates)
+- [Virtual camera](#virtual-camera-windows-11-from-source-for-now)
 - [Learn my environment](#learn-my-environment)
 - [FAQ](#faq)
 - [Privacy](#privacy)
@@ -170,6 +171,41 @@ On start the app asks GitHub once whether a newer release exists (one anonymous 
 - The first version with this feature must be installed by hand once. After that, updates install themselves.
 - Updates always install to the default folder (`%LOCALAPPDATA%\Programs\Stillvoice`). If you run the portable zip or installed to a custom folder, clicking Update installs a second copy there and leaves yours at the old version: update those by downloading the new release instead.
 
+## Virtual camera (Windows 11, from source for now)
+
+A second feature, separate from the microphone: **Virtual camera** (button at the bottom of the window) makes a webcam called **Stillvoice Camera**. It takes your real camera, cuts the person out on the GPU, and either puts a picture of your choice behind you (**Replace background**) or paints the background a solid key colour (**Remove background**). OBS, Teams, browsers and anything else that lists cameras can then use it.
+
+```mermaid
+flowchart LR
+    A[Real camera] --> B["MODNet on the GPU<br/>(DirectML): who is the person"]
+    B --> C["Blend on the GPU<br/>person + background"]
+    C --> D[Shared memory]
+    D --> E["StillvoiceCamera.dll<br/>(Windows Frame Server)"]
+    E --> F[OBS / Teams / browser]
+```
+
+- **Windows 11 only** (build 22000 or newer): it uses Windows' own virtual camera support, no driver.
+- **One-time install, administrator rights:** the window's **Install camera** button copies `StillvoiceCamera.dll` to `C:\Program Files\Stillvoice\Camera` and registers it (Windows asks once). **Remove camera** undoes it.
+- **Turn on:** switch on *Stillvoice Camera* in the Virtual camera window. The camera exists while Stillvoice is running. The real camera and the GPU are only used while an app actually has Stillvoice Camera open.
+- **In OBS:** Sources, **+**, **Video Capture Device**, pick **Stillvoice Camera** (1280x720). For **Remove background**, right-click the source, Filters, **+**, **Chroma Key**, set Key Color Type to Custom Color and pick the same colour as in Stillvoice (default `#00FF00`).
+- **Camera input:** the dropdown in the Camera card lists your real cameras (never Stillvoice Camera itself, so it cannot film itself). The list is read again each time you open it. Your choice is saved; with none saved it is the first camera Windows lists. If the saved camera is unplugged, Stillvoice uses the first one, says so in the window, and goes back to yours when it is there again. Changing it while the picture is running restarts the picture on the new camera.
+- **Preview:** the **Live preview** switch in the same window shows the camera's cut-out before you install or turn the camera on.
+- **Frame rate:** 30 FPS by default, **60 FPS** as an option (Quality card). Stillvoice processes every picture the camera gives it (about 14 ms each on a GPU), and Stillvoice Camera offers both 30 and 60 to apps (in OBS: Resolution/FPS Type, Custom). The real rate is the physical camera's: many webcams top out at 30 and slow down in dim light, so more light is the fix for a low rate.
+- **Profile (Quality card):** what Stillvoice has measured about your room and about you, to make the cut-out steadier. It is not training: no network is changed, "profile" means stored measurements. Turn the preview on first, so the camera is running.
+  - **Learn room** starts the profile over with one sample of the empty room: step out of view, it starts after 3 seconds and takes about a second. Spots that still look like the empty room are then doubted, clear differences are kept.
+  - **Add sample** adds another sample instead of replacing (up to 5; a sixth replaces the oldest). Use it for other light: daylight, lamp on, evening. For each picture the closest sample is used.
+  - Each sample also stores how much every spot flickered while it was learned, so a restless spot (a screen, a lamp) needs a bigger change to count than a steady wall, instead of one threshold for the whole picture.
+  - **Auto-update the room** (off by default): once nobody has been in view for about 4 seconds, the sample in use slowly follows the picture, so drifting daylight does not wear the profile out. Leave it off if you often sit very still while the model fails to see you (far away, back turned): you would slowly become part of the room.
+  - **Learn my look:** sit as you usually do; it stores where you are in the picture and how big (three numbers, no picture of you). With it, the person kept is the one closest to that spot and size rather than simply the biggest, so a bigger person passing at the side is not taken for you.
+  - **Forget** deletes this camera's profile, the file included.
+  - The profile is **saved and loaded automatically, one per camera**: `%LOCALAPPDATA%\Stillvoice\camera-<16 hex digits>.profile` (the digits are a hash of the camera's device id, the id itself is not stored). **It contains a small (512x512) picture of your empty room per sample**, the flicker per spot, the time each sample was learned and the three look numbers. Nothing else, and it never leaves the PC. A file that is damaged or from another version is ignored.
+  - It works best with a fixed camera. Move the camera and the room samples are wrong: press **Learn room** again.
+- **Edges:** the model's cut-out is 512x512. Stillvoice fits it to the real 1280x720 picture on the GPU (a guided filter: where brightness separates you from the wall, the edge follows the picture, so thin hair stays thin; where it does not, the cut-out is used as it is). Between pictures the cut-out is smoothed only where the picture stood still, which calms flickering edges without a trail behind movement. On made-up test pictures (`--camtest` prints them): error on 3-pixel hair strands 0.048 to 0.005, flicker per picture 0.092 to 0.035, trail behind a moving edge 0.128 to 0. Real hair on a real camera was not measured.
+- **Why a key colour and not transparency:** Windows virtual cameras carry only opaque video, so "remove" gives a flat colour for OBS to key out. For a transparent result use OBS's own chroma key as above.
+- **Where the GPU is used:** the person cut-out (the MODNet model) and the blend with the background both run through Windows ML / DirectML, about 14 ms per 1280x720 picture on the test machine's AMD card (12 ms before the edge fitting was added). The CPU copies and scales the camera frame, compares it with the profile and keeps the closest person. If the GPU cannot be used, the window says "CPU (the GPU could not be used)" and runs (slowly, about 110 ms per picture on the test machine).
+- **Limits:** output is 1280x720; the model sees the picture at 512x512, so hair the same brightness as the wall behind it stays soft; "the closest person" is the biggest one (or the one matching **Learn my look**), there is no depth or face recognition; the camera picker, the profile and the learn buttons were only checked with made-up pictures, not on a live camera; the installer and portable zip do not include the camera yet, build from source (`build.bat` needs Visual Studio's C++ tools for the DLL, the app itself builds without them). Not tested here with OBS on a registered camera, see the testing notes.
+- Model: [MODNet](https://github.com/ZHKKKe/MODNet) portrait matting (Apache-2.0), ONNX export by [Xenova](https://huggingface.co/Xenova/modnet), which keeps fine hair; `build.bat` downloads it and checks its SHA-256. The camera DLL's structure follows Simon Mourier's MIT-licensed [VCamSample](https://github.com/smourier/VCamSample).
+
 ## Learn my environment
 
 Press **Start** first, then **Learn my environment**.
@@ -212,7 +248,7 @@ Your audio stays on your PC. Specifically:
 
 - **Audio never touches the network.** No telemetry, accounts or cloud processing. The only run-time request is the update check described in [Updates](#updates): one anonymous GET to `api.github.com` when the app starts (switch off with `checkUpdates=0`) or when you click **Check for updates**. Before update checks were added, Windows showed zero TCP connections and zero UDP endpoints owned by the app while it processed audio.
 - **Audio is not saved.** It is processed in memory and handed to the virtual cable. Nothing is recorded or logged.
-- **What the app writes to disk:** in `%LOCALAPPDATA%\Stillvoice`, `room.profile` and `voice.profile` (about 500 numbers each: the room's average noise and the shape of your voice per frequency, no audio) and `settings.txt` (the close-to-tray, theme and update-check choices). If you tick **Start with Windows**, it adds one `Run` registry entry, and unticking or uninstalling removes it. `selftest.txt` is written next to the exe only when you run `--selftest`.
+- **What the app writes to disk:** in `%LOCALAPPDATA%\Stillvoice`, `room.profile` and `voice.profile` (about 500 numbers each: the room's average noise and the shape of your voice per frequency, no audio) and `settings.txt` (the close-to-tray, theme and update-check choices, and the virtual camera's: mode, background picture path, key colour, frame rate, chosen camera's device id and name, auto-update). If you use the virtual camera's **Learn**, also `camera-<hash>.profile` per camera, which holds a small picture of your empty room (see Virtual camera; **Forget** deletes it). If you tick **Start with Windows**, it adds one `Run` registry entry, and unticking or uninstalling removes it. `selftest.txt` is written next to the exe only when you run `--selftest`.
 - **The only link it can open** is the VB-Cable download page, and only if you click the "No virtual cable found" message. Updates are fetched by the app itself, only after you click Update.
 - **Internet is otherwise used only to get the ingredients:** `build.bat`, `get-models.bat` and the installer download Microsoft's models (GitHub), once. The installer can also download VB-Audio's VB-Cable pack from vb-audio.com if you tick that box, checking its SHA-256 and publisher first.
 - **Models are checked.** The app and both scripts verify each model file against a pinned SHA-256 and refuse a file that doesn't match. The hashes are those of the files the app was tested with, so they catch swaps and corruption, not a problem at the source itself.
@@ -248,7 +284,8 @@ The first run downloads [NAudio](https://github.com/naudio/NAudio) from NuGet an
 |---|---|
 | The installer | `installer\build-installer.bat` (after `build.bat`), gives `build\Stillvoice-Setup.exe` |
 | The VST3 plugin | `plugin\build-plugin.bat` (needs Visual Studio 2022 C++ and the Windows SDK, see [plugin/README.md](plugin/README.md)) |
-| The tests | `tests\run-tests.bat` builds, then runs the update-logic checks (mocked GitHub replies), the theme-parser check and a version-sync check |
+| The tests | `tests\run-tests.bat` builds, then runs the update-logic checks (mocked GitHub replies), the theme-parser check, a version-sync check, the virtual camera checks (`--camtest`: modes, backgrounds, camera choice, the profile and its file (round trip, damaged files), each learn feature, the GPU blend and model compared with a CPU reference, and an old-versus-new comparison on made-up pictures written to `camtest.txt`; it fails if Windows ML would silently use the CPU) and `camera\test-camera.bat` (the camera DLL read through a Media Foundation source reader) |
+| The camera DLL | `camera\build-camera.bat` (Visual Studio C++ tools and the Windows SDK), gives `build\app\StillvoiceCamera.dll`; `build.bat` runs it when Visual Studio is found |
 | The self-test | `build\app\Stillvoice.exe --selftest` |
 
 The self-test runs the whole pipeline on a synthetic signal (speech-like tone plus noise plus a click) with no audio devices, and writes `selftest.txt` next to the exe. Add `cpu` to test the CPU path, or a model file name to test the other model (`--selftest gpu nsnet2-20ms-baseline.onnx`). On the test machine it reports about 30 dB of noise reduction, the click down by more than 60 dB, the voice unchanged, the model time per frame, and memory use.
@@ -256,11 +293,13 @@ The self-test runs the whole pipeline on a synthetic signal (speech-like tone pl
 ## Project layout
 
 ```text
-src/         the app (C#, WinForms): denoiser, click gate, UI, updater
+src/         the app (C#, WinForms): denoiser, click gate, UI, updater, virtual camera (Camera.cs, CameraUi.cs, CamTest.cs)
+camera/      the Windows 11 virtual camera media source (C++, vcam.cpp) and its test
 tests/       run-tests.bat
 plugin/      the VST3 plugin (C++) and its host test
 installer/   the single-file installer (C#)
-assets/      logo and icon
+assets/      logo, icon and the README banner
+tools/       make-banner.py, which builds assets/banner.gif from the logo
 docs/        screenshot
 build.bat    builds the app with the compiler that ships with Windows
 ```
@@ -268,6 +307,7 @@ build.bat    builds the app with the compiler that ships with Windows
 ## Known limits
 
 - Built and tried by one person on one PC (AMD GPU). Other hardware, drivers and microphones are untested.
+- The virtual camera has only been tested without Frame Server (see Virtual camera); install and use inside OBS were not exercised.
 - It adds a short delay: about 20 ms from the model, plus the cable's own buffering.
 - The output is mono, and only one input at a time is supported.
 - "Learn my environment" tailors the settings to one room and one keyboard, but it is not neural-network training: the model itself is Microsoft's and is not retrained. The room profile suits steady noise (fans, hum); it does nothing for changing noise like voices or traffic. The click gates are rule-based detectors, not trained models, and were tested on synthetic clicks and thuds, not on a wide range of real keyboards and mice. They can clip hard consonants.

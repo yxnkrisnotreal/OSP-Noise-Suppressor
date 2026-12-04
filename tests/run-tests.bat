@@ -15,4 +15,8 @@ if "!A!"=="" (echo FAIL could not read the version & exit /b 1)
 if not "!A!"=="!B!" (echo FAIL version mismatch: Setup !A! vs Updater !B! & exit /b 1)
 build\app\Stillvoice.exe --updatetest & if errorlevel 1 (type build\app\updatetest.txt & exit /b 1)
 build\app\Stillvoice.exe --themetest & if errorlevel 1 (echo FAIL themetest & exit /b 1)
+rem virtual camera: logic + GPU blend + model (needs a Direct3D GPU: the test fails if Windows ML would silently use the CPU), then the camera DLL itself
+build\app\Stillvoice.exe --camtest & if errorlevel 1 (type build\app\camtest.txt & exit /b 1)
+type build\app\camtest.txt
+if exist build\app\StillvoiceCamera.dll (call "%~dp0..\camera\test-camera.bat" || (echo FAIL camera DLL test & exit /b 1)) else echo SKIPPED camera DLL test: StillvoiceCamera.dll was not built
 echo ALL PASSED (version %A%)

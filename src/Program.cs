@@ -46,6 +46,8 @@ static class Program
         }
         if (args.Length > 0 && args[0] == "--themetest") { Environment.ExitCode = Theme.SelfCheck() ? 0 : 1; return; }
         if (args.Length > 0 && args[0] == "--updatetest") { string f = Updater.SelfCheck(); File.WriteAllText(Path.Combine(dir, "updatetest.txt"), f == null ? "OK" : "FAIL " + f); Environment.ExitCode = f == null ? 0 : 1; return; }
+        if (args.Length > 0 && args[0] == "--camtest") { string f = CamTest.Run(dir, args.Length > 1 && args[1] == "cpu"); File.WriteAllText(Path.Combine(dir, "camtest.txt"), CamTest.Report + (f == null ? "OK " + CamTest.LastDevice : "FAIL " + f)); Environment.ExitCode = f == null ? 0 : 1; return; }
+        if (args.Length == 2 && args[0] == "--camera" && (args[1] == "install" || args[1] == "remove")) { Environment.ExitCode = CamInstall.Run(args[1]); return; }   // elevated helper copy
         if (args.Length == 2 && args[0] == "--plugin" &&(args[1] == "on" || args[1] == "off")) { Environment.ExitCode = PluginLink.Edit(args[1] == "on"); return; }   // elevated helper copy
         Application.EnableVisualStyles();
         Application.Run(new MainForm(model, args.Length > 0 && args[0] == "--tray"));   // --tray: start hidden in the tray (the "Start with Windows" entry)
@@ -463,7 +465,7 @@ class CutButton : Button
 class Dropdown : Control
 {
     public readonly List<string> Items = new List<string>();
-    int sel = -1; bool hot; public string Empty = "No device found"; public event EventHandler Changed;   // Changed: the user picked an item
+    int sel = -1; bool hot; public string Empty = "No device found"; public event EventHandler Changed, Opening;   // Changed: the user picked an item. Opening: just before the list shows (refill Items here)
     public int SelectedIndex { get { return sel; } set { sel = value; Invalidate(); } }
     public Dropdown() { SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable | ControlStyles.AllPaintingInWmPaint, true); TabStop = true; Cursor = Cursors.Hand; }
     protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); }
@@ -477,6 +479,7 @@ class Dropdown : Control
 
     void Open()
     {
+        if (Enabled && Opening != null) Opening(this, EventArgs.Empty);
         if (!Enabled || Items.Count == 0) return;
         var m = new ContextMenuStrip { Renderer = new MenuSkin(), BackColor = Theme.Panel, Font = Font, MinimumSize = new Size(Width, 0), Padding = new Padding(0, 4, 0, 4) };
         Theme.RoundMenu(m);
@@ -879,7 +882,10 @@ class MainForm : Form
         Style(opt, chkTray, "Close to tray", 382); chkTray.Checked = LoadCloseToTray(); chkTray.CheckedChanged += delegate { SaveCloseToTray(chkTray.Checked); };
         Style(opt, chkStartup, "Start with Windows (in tray)", 412); chkStartup.Checked = StartupOn(); chkStartup.CheckedChanged += delegate { SetStartup(chkStartup.Checked); };
 
-        lblStatus.SetBounds(18, 538, 610, 18); lblStatus.ForeColor = Theme.Muted; lblStatus.BackColor = Theme.Bg; lblStatus.UseMnemonic = false; Controls.Add(lblStatus);
+        lblStatus.SetBounds(18, 538, 490, 18); lblStatus.AutoEllipsis = true; lblStatus.ForeColor = Theme.Muted; lblStatus.BackColor = Theme.Bg; lblStatus.UseMnemonic = false; Controls.Add(lblStatus);
+        var btnCam = new GhostButton { Text = "Virtual camera" }; btnCam.SetBounds(516, 533, 116, 28);
+        btnCam.Click += delegate { using (var d = new CameraDialog(this)) d.ShowDialog(this); };
+        Controls.Add(btnCam);
         btnUpd.Text = "Check for updates"; btnUpd.SetBounds(640, 533, 140, 28); btnUpd.Click += delegate { if (upd != null && upd.Newer) InstallUpdate(); else CheckUpdate(true); }; Controls.Add(btnUpd);
         Updater.Cleanup();
         FillDevices(); ApplyDb();
@@ -900,7 +906,7 @@ class MainForm : Form
         FormClosing += delegate(object s, FormClosingEventArgs e)
         {
             if (chkTray.Checked && !exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }   // close to tray: keep running
-            tray.Visible = false; tray.Dispose(); Stop(); if (pluginOn) StopPlugin(); foreach (var c in gpuCounters.Values) c.Dispose(); gpuCounters.Clear(); };
+            tray.Visible = false; tray.Dispose(); Stop(); CameraDialog.Cam.Stop(); if (pluginOn) StopPlugin(); foreach (var c in gpuCounters.Values) c.Dispose(); gpuCounters.Clear(); };
         Shown += delegate { ActiveControl = null; };   // no focus ring until the keyboard is used
     }
 
